@@ -95,6 +95,26 @@ public class SantaMessagesTest
 	}
 
 	@Test
+	public void everyoneHearsWhenTheClanEarnsASkip()
+	{
+		SantaData.LogItem pet = item(21, "skip", "Tyr Hand");
+		pet.setSource("pet");
+		pet.setItemName("Phoenix");
+		SantaData.LogItem egg = item(22, "skip", "Iron Orish");
+		egg.setSource("egg");
+		egg.setNotes("Dolorosa");
+		SantaData.LogItem mega = item(23, "skip", "Clo BTW");
+		mega.setSource("mega");
+		mega.setItemName("Scythe of vitur");
+		// Someone else's skip still reaches everyone, unlike someone else's drop.
+		assertEquals(Arrays.asList(
+			"Santa Claws: Tyr Hand got a pet (Phoenix): the clan earned a skip!",
+			"Santa Claws: Iron Orish egged Dolorosa, one of the star ranks! The clan earned a skip.",
+			"Santa Claws: Clo BTW got a Scythe of vitur: the clan earned a skip!"),
+			SantaMessages.lines(board(mega, egg, pet), 20, "Someone Else"));
+	}
+
+	@Test
 	public void aShadedHitKeepsItsDamageHidden()
 	{
 		SantaData.LogItem hit = item(3, "hit", "Iron Orish");

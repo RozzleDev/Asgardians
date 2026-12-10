@@ -97,6 +97,9 @@ final class SantaData
 		boolean minion;
 		/** On hits: how the damage fell across the boss, minions and decoy (null while blinded). */
 		List<Split> split;
+		/** On a skip earned: how (egg, pet or mega), and for an egg the star rank who was egged. */
+		String source;
+		String notes;
 	}
 
 	/** One unit's share of a drop's damage; <c>unit</c> is the unit's key (e.g. "boss"). */
