@@ -182,6 +182,41 @@ public interface AsgardiansConfig extends Config
 		return 0;
 	}
 
+	/** What's hidden in screenshots, as in Dink's "Hide Chat in Images". */
+	enum ChatHiding
+	{
+		SHOW_ALL("Show all"),
+		HIDE_SPLIT_PMS("Hide split PMs"),
+		HIDE_ALL("Hide all chat");
+
+		private final String label;
+
+		ChatHiding(String label)
+		{
+			this.label = label;
+		}
+
+		@Override
+		public String toString()
+		{
+			return label;
+		}
+	}
+
+	@ConfigItem(
+		keyName = "screenshotChat",
+		name = "Hide chat in screenshots",
+		description = "Hide split PMs (the default) hides the private messages shown above the chatbox. Hide all chat also "
+			+ "hides the chatbox. This only works for split PMs if \"Split friends private chat\" is on in the game's settings; "
+			+ "otherwise PMs are in the chatbox, so use Hide all chat. The chat flickers for a moment while it's hidden.",
+		section = sharingSection,
+		position = 4
+	)
+	default ChatHiding screenshotChat()
+	{
+		return ChatHiding.HIDE_SPLIT_PMS;
+	}
+
 	@ConfigItem(
 		keyName = "showCodeword",
 		name = "Show event codeword",

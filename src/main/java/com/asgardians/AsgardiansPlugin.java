@@ -280,7 +280,6 @@ public class AsgardiansPlugin extends Plugin
 	private final Set<String> signupsBusy = java.util.concurrent.ConcurrentHashMap.newKeySet();
 	private volatile SignupForm.Prefill signupPrefill = new SignupForm.Prefill(java.time.ZoneId.systemDefault().getId(), null);
 
-	private final ChatPrivacy chatPrivacy = new ChatPrivacy();
 	private final ClogCapture clogCapture = new ClogCapture();
 	/** The last collection log read this session; an identical read isn't sent again. */
 	private Map<Integer, Integer> lastClogCapture;
@@ -879,8 +878,7 @@ public class AsgardiansPlugin extends Plugin
 		if (messageType == ChatMessageType.PRIVATECHAT || messageType == ChatMessageType.PRIVATECHATOUT
 			|| messageType == ChatMessageType.MODPRIVATECHAT)
 		{
-			// Only remembered so the line can be hidden from screenshots; never recorded or sent.
-			chatPrivacy.privateMessage(Text.removeTags(event.getName()), System.currentTimeMillis());
+			// Private messages are never recorded or sent.
 			return;
 		}
 		if (messageType == ChatMessageType.CLAN_CHAT && sharing && config.teamBadges())
@@ -4163,17 +4161,17 @@ public class AsgardiansPlugin extends Plugin
 		queue.add(record);
 		if (screenshot)
 		{
-			executor.schedule(() -> clientThread.invokeLater(() -> captureWithoutPrivateChat(record)),
+			executor.schedule(() -> clientThread.invokeLater(() -> captureScreenshot(record)),
 				SCREENSHOT_DELAY_MILLIS, TimeUnit.MILLISECONDS);
 		}
 		refreshPanel();
 	}
 
 	/**
-	 * Hides private messages for one frame, takes the screenshot, and puts them back. Fails safe: if they can't be
-	 * hidden for certain, the record goes without a picture. Client thread.
+	 * Takes the screenshot on the next frame, hiding the split PMs or the whole chatbox for that frame as "Hide chat in
+	 * screenshots" says (the same as Dink's "Hide Chat in Images"), then putting them back. Client thread.
 	 */
-	private void captureWithoutPrivateChat(Record record)
+	private void captureScreenshot(Record record)
 	{
 		if (!shotWaiting.isEmpty())
 		{
@@ -4183,7 +4181,16 @@ public class AsgardiansPlugin extends Plugin
 			return;
 		}
 		shotWaiting.add(record);
+		AsgardiansConfig.ChatHiding hiding = config.screenshotChat();
 		List<Widget> hidden = new ArrayList<>();
+		if (hiding != AsgardiansConfig.ChatHiding.SHOW_ALL)
+		{
+			hide(client.getWidget(InterfaceID.PmChat.CONTAINER), hidden);
+		}
+		if (hiding == AsgardiansConfig.ChatHiding.HIDE_ALL)
+		{
+			hide(client.getWidget(InterfaceID.Chatbox.CHATAREA), hidden);
+		}
 		AtomicBoolean restored = new AtomicBoolean();
 		Runnable restore = () ->
 		{
@@ -4192,31 +4199,6 @@ public class AsgardiansPlugin extends Plugin
 				clientThread.invoke(() -> hidden.forEach(widget -> widget.setHidden(false)));
 			}
 		};
-		try
-		{
-			hide(client.getWidget(InterfaceID.PmChat.CONTAINER), hidden);
-			Widget[] roots = client.getWidgetRoots();
-			if (roots != null)
-			{
-				for (Widget root : roots)
-				{
-					hidePrivateLines(root, 0, hidden);
-				}
-			}
-		}
-		catch (RuntimeException e)
-		{
-			log.warn("Asgardians couldn't check for private messages, skipping the screenshot", e);
-			restore.run();
-			takeShotWaiting().forEach(r -> queue.noScreenshot(r.getId()));
-			return;
-		}
-		if (hidden.isEmpty() && chatPrivacy.messagedRecently(System.currentTimeMillis()))
-		{
-			// A private message was just sent or received but nothing was found to hide, so it may still be on screen.
-			takeShotWaiting().forEach(r -> queue.noScreenshot(r.getId()));
-			return;
-		}
 		drawManager.requestNextFrameListener(image ->
 		{
 			restore.run();
@@ -4268,30 +4250,6 @@ public class AsgardiansPlugin extends Plugin
 		{
 			widget.setHidden(true);
 			hidden.add(widget);
-		}
-	}
-
-	private void hidePrivateLines(Widget widget, int depth, List<Widget> hidden)
-	{
-		if (widget == null || depth > 8 || widget.isHidden())
-		{
-			return;
-		}
-		String text = widget.getText();
-		if (text != null && !text.isEmpty() && chatPrivacy.isPrivate(Text.removeTags(text)))
-		{
-			hide(widget, hidden);
-			return;
-		}
-		for (Widget[] children : new Widget[][]{widget.getStaticChildren(), widget.getDynamicChildren(), widget.getNestedChildren()})
-		{
-			if (children != null)
-			{
-				for (Widget child : children)
-				{
-					hidePrivateLines(child, depth + 1, hidden);
-				}
-			}
 		}
 	}
 

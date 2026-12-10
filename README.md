@@ -29,7 +29,7 @@ It records your drops, pets, collection log, deaths and personal bests for the c
 
 The plugin sends your IP address, RSN, account hash, gameplay data (drops, pets, collection log, deaths, personal bests, kill counts, skill XP, quest speedrun times and handegg throws, with screenshots), group finder activity (the groups you start or join, your world and kill count for that content), event sign-ups and Santa Claws votes you make in the panel, during Santa Claws your skill XP totals about once a minute when they change, with "Share my activity" on what you're doing in game and your world for the Members page, and with "Share my location on the map" on your own position for clanmates' world maps (never inside instances), to asgardiansclan.com, or to the server address set in the plugin's settings. This is a 3rd-party server not controlled or verified by the RuneLite developers. Gameplay data is only sent if your RSN is on the clan roster.
 
-Private messages are hidden in screenshots.
+Split private messages are hidden in screenshots, or all chat, as set in "Hide chat in screenshots".
 
 ## Development
 
