@@ -35,6 +35,21 @@ public class ChatParsersTest
 	}
 
 	@Test
+	public void guardiansOfTheRiftCountsFromRiftsClosed()
+	{
+		ChatParsers.KillCount kc = ChatParsers.killCount("Amount of rifts you have closed: 1,234.");
+		assertEquals("Guardians of the Rift", kc.getSource());
+		assertEquals(1234, kc.getCount());
+
+		kc = ChatParsers.killCount("Amount of rifts you have closed: 7");
+		assertEquals(7, kc.getCount());
+
+		// Wintertodt and Tempoross already read like other kill counts.
+		assertEquals("Wintertodt", ChatParsers.killCount("Your subdued Wintertodt count is: 812.").getSource());
+		assertEquals("Tempoross", ChatParsers.killCount("Your Tempoross kill count is: 40.").getSource());
+	}
+
+	@Test
 	public void collectionLog()
 	{
 		assertEquals("Virtus robe top", ChatParsers.newCollectionLogItem("New item added to your collection log: Virtus robe top"));
