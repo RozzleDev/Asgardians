@@ -22,6 +22,13 @@ final class ChatParsers
 	/** "Your Vorkath kill count is: 512." / "Your completed Chambers of Xeric count is: 50." */
 	private static final Pattern KILL_COUNT = Pattern.compile(
 		"^Your (?:completed |subdued )?(.+?) (?:kill |success |completion )?count is: ([\\d,]+)\\.?$");
+	/**
+	 * Guardians of the Rift's count, said after each game: "Amount of Rifts you have closed: 1,234." It doesn't read
+	 * like other kill counts, so it has its own pattern.
+	 */
+	private static final Pattern RIFTS_CLOSED = Pattern.compile("^Amount of [Rr]ifts you have closed: ([\\d,]+)\\.?$");
+	/** The name Guardians of the Rift's count is recorded under: WOM's and the website's name for it. */
+	static final String GUARDIANS_OF_THE_RIFT = "Guardians of the Rift";
 	/** "You pick the guard's pocket." The same pattern RuneLite's Loot Tracker uses. */
 	private static final Pattern PICKPOCKET = Pattern.compile("^You pick (?:the )?.+'s? pocket.*");
 	private static final Pattern NEW_CLOG =Pattern.compile("^New item added to your collection log: (.+?)\\.?$");
@@ -157,14 +164,27 @@ final class ChatParsers
 
 	static KillCount killCount(String message)
 	{
+		Matcher rifts = RIFTS_CLOSED.matcher(message);
 		Matcher m = KILL_COUNT.matcher(message);
-		if (!m.matches())
+		String source;
+		String count;
+		if (rifts.matches())
+		{
+			source = GUARDIANS_OF_THE_RIFT;
+			count = rifts.group(1);
+		}
+		else if (m.matches())
+		{
+			source = m.group(1);
+			count = m.group(2);
+		}
+		else
 		{
 			return null;
 		}
 		try
 		{
-			return new KillCount(m.group(1), Integer.parseInt(m.group(2).replace(",", "")));
+			return new KillCount(source, Integer.parseInt(count.replace(",", "")));
 		}
 		catch (NumberFormatException e)
 		{
