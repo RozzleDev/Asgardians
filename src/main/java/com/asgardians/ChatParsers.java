@@ -23,10 +23,10 @@ final class ChatParsers
 	private static final Pattern KILL_COUNT = Pattern.compile(
 		"^Your (?:completed |subdued )?(.+?) (?:kill |success |completion )?count is: ([\\d,]+)\\.?$");
 	/**
-	 * Guardians of the Rift's count, said after each game: "Amount of rifts you have closed: 1,234." It doesn't read
+	 * Guardians of the Rift's count, said after each game: "Amount of Rifts you have closed: 1,234." It doesn't read
 	 * like other kill counts, so it has its own pattern.
 	 */
-	private static final Pattern RIFTS_CLOSED = Pattern.compile("^Amount of rifts you have closed: ([\\d,]+)\\.?$");
+	private static final Pattern RIFTS_CLOSED = Pattern.compile("^Amount of [Rr]ifts you have closed: ([\\d,]+)\\.?$");
 	/** The name Guardians of the Rift's count is recorded under: WOM's and the website's name for it. */
 	static final String GUARDIANS_OF_THE_RIFT = "Guardians of the Rift";
 	/** "You pick the guard's pocket." The same pattern RuneLite's Loot Tracker uses. */

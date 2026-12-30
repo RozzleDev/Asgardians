@@ -37,7 +37,9 @@ public class ChatParsersTest
 	@Test
 	public void guardiansOfTheRiftCountsFromRiftsClosed()
 	{
-		ChatParsers.KillCount kc = ChatParsers.killCount("Amount of rifts you have closed: 1,234.");
+		// The game writes "Rifts" with a capital and colours the number, as RuneLite's own Chat Commands plugin expects.
+		ChatParsers.KillCount kc = ChatParsers.killCount(net.runelite.client.util.Text.removeTags(
+			"Amount of Rifts you have closed: <col=ff0000>1,234</col>."));
 		assertEquals("Guardians of the Rift", kc.getSource());
 		assertEquals(1234, kc.getCount());
 
