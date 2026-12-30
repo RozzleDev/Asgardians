@@ -26,6 +26,7 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
@@ -60,6 +61,18 @@ final class GroupTabs
 		ZoneId zone;
 		/** The "Group alerts" card; null leaves it out. */
 		Bells bells;
+
+		/** The website can plan groups for later. */
+		boolean canPlan()
+		{
+			return groups != null && groups.getUpcoming() != null;
+		}
+
+		/** When this was loaded, which countdowns count from. */
+		Instant now()
+		{
+			return fetchedAt != null ? fetchedAt : Instant.now();
+		}
 	}
 
 	/** Which activities ring for new groups, and whether the card is open. */
@@ -83,6 +96,16 @@ final class GroupTabs
 		void create(GroupForm.Values values);
 
 		void join(ClanData.Group group);
+
+		/** Joins a planned group in one of its open roles; null when it has none. */
+		default void join(ClanData.Group group, String role)
+		{
+		}
+
+		/** The host sets a planned group's world to the one they're on. */
+		default void setWorld(ClanData.Group group)
+		{
+		}
 
 		void leave(ClanData.Group group);
 
@@ -162,15 +185,19 @@ final class GroupTabs
 	static void draw(JPanel column, Input in, GroupForm form, Actions actions)
 	{
 		ClanData.GroupList shown = in.getNotConnected() == null && !in.isUnsupported() ? in.getGroups() : null;
-		boolean formShown = shown != null && shown.mineGroup() == null;
+		// A member in a group can still plan one for later.
+		boolean formShown = shown != null && (shown.mineGroup() == null || in.canPlan());
 		Card formCard = form.card();
-		if (formShown && column.getComponentCount() > 0 && column.getComponent(0) == formCard)
+		if (formShown && formCard.getParent() == column)
 		{
-			// The form stays where it is and only the cards below it are rebuilt, so a member typing in it or
+			// The form stays where it is and only the cards around it are rebuilt, so a member typing in it or
 			// picking from it carries on undisturbed.
-			while (column.getComponentCount() > 1)
+			for (java.awt.Component c : column.getComponents())
 			{
-				column.remove(column.getComponentCount() - 1);
+				if (c != formCard)
+				{
+					column.remove(c);
+				}
 			}
 		}
 		else
@@ -200,19 +227,28 @@ final class GroupTabs
 			return;
 		}
 		ClanData.Group mine = list.mineGroup();
-		if (mine != null)
+		if (formShown)
 		{
-			addCard(column, mineCard(mine, in, actions));
-		}
-		else
-		{
+			form.setPlanning(in.canPlan(), mine != null, in.getZone(), in.now());
 			form.setActivities(in.getActivities());
 			form.setBusy(in.isBusy());
-			form.setMaximumSize(new java.awt.Dimension(Integer.MAX_VALUE, form.getPreferredSize().height));
 			if (column.getComponentCount() == 0)
 			{
 				addCard(column, formCard);
 			}
+		}
+		if (mine != null)
+		{
+			// Above the form, which must not be moved.
+			column.add(mineCard(mine, in, actions), 0);
+			if (formShown)
+			{
+				column.add(Box.createVerticalStrut(PanelParts.GAP), 1);
+			}
+		}
+		if (in.canPlan())
+		{
+			UpcomingCards.draw(column, in, actions);
 		}
 
 		List<ClanData.Group> others = new ArrayList<>();
@@ -231,7 +267,7 @@ final class GroupTabs
 				}
 			}
 		}
-		addCard(column, PanelParts.section("Open groups" + (others.isEmpty() ? "" : " (" + others.size() + ")")));
+		addCard(column, PanelParts.section((in.canPlan() ? "Open now" : "Open groups") + (others.isEmpty() ? "" : " (" + others.size() + ")")));
 		if (others.isEmpty())
 		{
 			Card card = new Card(null);
@@ -379,44 +415,7 @@ final class GroupTabs
 					world != null ? "Online on world " + world : "Offline"));
 			}
 		}
-		List<ClanData.GroupMember> asking = new ArrayList<>();
-		for (ClanData.GroupMember m : ClanView.orEmpty(g.getRequests()))
-		{
-			if (m != null && m.getRsn() != null && !g.has(m.getRsn()))
-			{
-				asking.add(m);
-			}
-		}
-		if (!asking.isEmpty() && host)
-		{
-			card.gap();
-			card.add(heading("Asking to join (" + asking.size() + ")"));
-			for (ClanData.GroupMember m : asking)
-			{
-				Integer world = in.getOnline().get(m.getRsn().toLowerCase(Locale.UK));
-				JLabel who = PanelParts.status(world != null ? GOOD : QUIET, m.getRsn() + (m.getKc() != null ? " · " + m.getKc() + " kc" : ""));
-				who.setToolTipText(world != null ? "Online on world " + world : "Offline");
-				JPanel links = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
-				links.setOpaque(false);
-				if (!in.isBusy())
-				{
-					if (!g.isFull())
-					{
-						links.add(PanelParts.link("Accept", () -> actions.accept(g, m.getRsn())));
-					}
-					links.add(PanelParts.link("Decline", () -> actions.decline(g, m.getRsn())));
-				}
-				card.addWide(PanelParts.spread(who, links));
-			}
-			if (g.isFull())
-			{
-				card.add(small("The group is full, so no one else can be accepted.", QUIET));
-			}
-		}
-		else if (!asking.isEmpty())
-		{
-			card.add(small(asking.size() + (asking.size() == 1 ? " player is" : " players are") + " asking to join. The host picks.", QUIET));
-		}
+		requests(card, g, host, g.isFull(), in, actions);
 		if (Groups.voiceLink(g) != null)
 		{
 			card.gap();
@@ -453,6 +452,50 @@ final class GroupTabs
 			card.add(small("If you leave, the next player to have joined becomes host.", QUIET));
 		}
 		return card;
+	}
+
+	/** Who is asking to join, with Accept and Decline for the host. */
+	static void requests(Card card, ClanData.Group g, boolean host, boolean full, Input in, Actions actions)
+	{
+		List<ClanData.GroupMember> asking = new ArrayList<>();
+		for (ClanData.GroupMember m : ClanView.orEmpty(g.getRequests()))
+		{
+			if (m != null && m.getRsn() != null && !g.has(m.getRsn()))
+			{
+				asking.add(m);
+			}
+		}
+		if (!asking.isEmpty() && host)
+		{
+			card.gap();
+			card.add(heading("Asking to join (" + asking.size() + ")"));
+			for (ClanData.GroupMember m : asking)
+			{
+				Integer world = in.getOnline().get(m.getRsn().toLowerCase(Locale.UK));
+				JLabel who = PanelParts.status(world != null ? GOOD : QUIET, m.getRsn() + (Upcoming.named(m.getRole()) ? " · " + m.getRole() : "")
+					+ (m.getKc() != null ? " · " + m.getKc() + " kc" : ""));
+				who.setToolTipText(world != null ? "Online on world " + world : "Offline");
+				JPanel links = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+				links.setOpaque(false);
+				if (!in.isBusy())
+				{
+					if (!full)
+					{
+						links.add(PanelParts.link("Accept", () -> actions.accept(g, m.getRsn())));
+					}
+					links.add(PanelParts.link("Decline", () -> actions.decline(g, m.getRsn())));
+				}
+				card.addWide(PanelParts.spread(who, links));
+			}
+			if (full)
+			{
+				card.add(small("The group is full, so no one else can be accepted.", QUIET));
+			}
+		}
+		else if (!asking.isEmpty())
+		{
+			card.add(small(asking.size() + (asking.size() == 1 ? " player is" : " players are") + " asking to join. The host picks.", QUIET));
+		}
 	}
 
 	/**
@@ -506,9 +549,11 @@ final class GroupTabs
 		else
 		{
 			// Asking doesn't take the member out of their own group: that only happens once the host accepts them.
-			String label = g.isFull() ? "Full" : g.isApproval() ? "Ask to join" : inAGroup ? "Join (leaves yours)" : "Join";
+			// A place kept from a planned group that started while the member was in another one.
+			boolean kept = g.has(in.getMe());
+			String label = kept ? (inAGroup ? "Join (leaves yours)" : "Join") : g.isFull() ? "Full" : g.isApproval() ? "Ask to join" : inAGroup ? "Join (leaves yours)" : "Join";
 			join = button(label, () -> actions.join(g));
-			join.setEnabled(!g.isFull() && !in.isBusy());
+			join.setEnabled((kept || !g.isFull()) && !in.isBusy());
 			if (g.isApproval() && inAGroup)
 			{
 				join.setToolTipText("You stay in your group until the host accepts you");
@@ -549,7 +594,7 @@ final class GroupTabs
 		line.setOpaque(false);
 		if (g.getHost() != null)
 		{
-			line.add(PanelParts.plain(g.getHost() + " · ", QUIET));
+			line.add(PanelParts.plain(g.getHost() + (g.getWorld() != null ? " · " : ""), QUIET));
 		}
 		if (g.getWorld() != null)
 		{
@@ -630,6 +675,12 @@ final class GroupTabs
 			boolean voiceLimit;
 			/** The host picks who joins: others ask, and the host accepts or declines. */
 			boolean approval;
+			/** When a planned group starts; null for one that starts now. */
+			Instant startsAt;
+			/** A planned group's roles, which add up to its size; empty for one that starts now. */
+			List<ClanData.GroupRole> roles;
+			/** The host's own role in a planned group. */
+			String role;
 		}
 
 		/** The "Start a group" card holding this form, kept so redraws can leave it in place. */
@@ -643,6 +694,28 @@ final class GroupTabs
 		private final JCheckBox approval = new JCheckBox("I accept who joins", true);
 		private final JTextField note = new JTextField();
 		private final JLabel modeLabel = label("Mode");
+		private final JLabel sizeLabel = label("Size");
+		private final JLabel nowHint;
+		/** Planning a group for later. */
+		private static final int STEP = 15;
+		private final JPanel tabs = PanelParts.column();
+		private final JPanel plan = PanelParts.column();
+		private final JLabel whenLabel = label("When");
+		private final JLabel startsIn = PanelParts.plain(" ", PanelParts.TODO);
+		private final JLabel rolesLabel = label("Roles");
+		private final JPanel roleRows = PanelParts.column();
+		private final JComboBox<String> day = new JComboBox<>();
+		private final JComboBox<String> time = new JComboBox<>();
+		private final JComboBox<String> myRole = new JComboBox<>();
+		private final JLabel planHint;
+		private final List<java.time.LocalDate> days = new ArrayList<>();
+		private final Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+		private boolean canPlan;
+		private boolean inGroup;
+		private boolean later;
+		private boolean open;
+		private boolean busy;
+		private ZoneId zone = ZoneId.systemDefault();
 		private final JButton create;
 		private List<ClanData.GroupActivity> activities = List.of();
 		private boolean filling;
@@ -670,12 +743,32 @@ final class GroupTabs
 			approval.setForeground(TEXT);
 			approval.setToolTipText("Players ask to join and wait in a lobby until you accept them. Unticked, anyone can join straight away.");
 			note.setToolTipText("Optional, e.g. learner friendly, gear or KC needed");
+			tabs.setAlignmentX(LEFT_ALIGNMENT);
+			add(tabs);
 			add(label("Activity"));
 			add(wide(activity));
 			add(modeLabel);
 			add(wide(mode));
-			add(label("Size"));
+			add(sizeLabel);
 			add(wide(size));
+			plan.setAlignmentX(LEFT_ALIGNMENT);
+			plan.add(whenLabel);
+			plan.add(wide(PanelParts.dropdowns(day, time)));
+			startsIn.setAlignmentX(LEFT_ALIGNMENT);
+			plan.add(startsIn);
+			plan.add(rolesLabel);
+			roleRows.setAlignmentX(LEFT_ALIGNMENT);
+			plan.add(roleRows);
+			plan.add(label("Your role"));
+			plan.add(wide(myRole));
+			plan.setVisible(false);
+			add(plan);
+			for (int m = 0; m < 24 * 60; m += STEP)
+			{
+				time.addItem(String.format(Locale.UK, "%02d:%02d", m / 60, m % 60));
+			}
+			day.addActionListener(e -> showStart());
+			time.addActionListener(e -> showStart());
 			add(wide(ffa));
 			add(wide(approval));
 			add(wide(voice));
@@ -692,8 +785,11 @@ final class GroupTabs
 				}
 			});
 			add(wide(create));
-			JLabel hint = small("Your world is filled in from where you are. Clan members with the plugin can ask to join, or join straight away with \"I accept who joins\" unticked.", QUIET);
-			add(hint);
+			nowHint = small("Your world is filled in from where you are. Clan members with the plugin can ask to join, or join straight away with \"I accept who joins\" unticked.", QUIET);
+			add(nowHint);
+			planHint = small("It stays open while you're offline. Everyone in it gets a chat reminder 15 minutes before.", QUIET);
+			planHint.setVisible(false);
+			add(planHint);
 			activity.addActionListener(e ->
 			{
 				if (!filling)
@@ -740,13 +836,223 @@ final class GroupTabs
 		/** A drop-down list is open, so the tab mustn't redraw under it. */
 		boolean isPicking()
 		{
-			return activity.isPopupVisible() || mode.isPopupVisible() || size.isPopupVisible();
+			return activity.isPopupVisible() || mode.isPopupVisible() || size.isPopupVisible()
+				|| day.isPopupVisible() || time.isPopupVisible() || myRole.isPopupVisible();
 		}
 
 		void setBusy(boolean busy)
 		{
-			create.setEnabled(!busy && !activities.isEmpty());
-			create.setText(busy ? "Starting…" : activities.isEmpty() ? "Loading activities…" : "Start group");
+			this.busy = busy;
+			create.setEnabled(!busy && !activities.isEmpty() && (!isLater() || inFuture(start())));
+			create.setText(busy ? (isLater() ? "Scheduling…" : "Starting…") : activities.isEmpty() ? "Loading activities…"
+				: isLater() ? "Schedule group" : "Start group");
+			setMaximumSize(null);
+			setMaximumSize(new Dimension(Integer.MAX_VALUE, getPreferredSize().height));
+		}
+
+		private boolean isLater()
+		{
+			return canPlan && (later || inGroup);
+		}
+
+		/**
+		 * Whether the website can plan groups, which adds the Now and Later tabs and lets the form fold away.
+		 *
+		 * @param inGroup the member is in an open group, so they can only plan one for later
+		 */
+		void setPlanning(boolean canPlan, boolean inGroup, ZoneId zone, Instant now)
+		{
+			this.zone = zone;
+			if (canPlan)
+			{
+				fillDays(now);
+			}
+			if (this.canPlan != canPlan || this.inGroup != inGroup)
+			{
+				this.canPlan = canPlan;
+				this.inGroup = inGroup;
+				arrange();
+			}
+			showStart();
+		}
+
+		/** Opens or folds the form, and picks Now or Later (the buttons, previews and tests). */
+		void show(boolean open, boolean later)
+		{
+			this.open = open;
+			this.later = later;
+			arrange();
+		}
+
+		/** Shows the parts that belong to what's being started. */
+		private void arrange()
+		{
+			Card c = card();
+			c.remove(0);
+			JComponent heading = canPlan
+				? PanelParts.foldHeader(inGroup ? "Plan a group" : "Start a group", open, null, () -> show(!open, later))
+				: new Card("Start a group");
+			if (!canPlan)
+			{
+				heading = (JComponent) ((Card) heading).getComponent(0);
+			}
+			heading.setAlignmentX(LEFT_ALIGNMENT);
+			heading.setMaximumSize(new Dimension(Integer.MAX_VALUE, heading.getPreferredSize().height));
+			c.add(heading, 0);
+			setVisible(!canPlan || open);
+			tabs.removeAll();
+			if (canPlan && !inGroup)
+			{
+				tabs.add(PanelParts.tabs(List.of("Now", "Later"), later ? 1 : 0, i -> show(true, i == 1)));
+			}
+			boolean planning = isLater();
+			sizeLabel.setVisible(!planning);
+			size.setVisible(!planning);
+			plan.setVisible(planning);
+			nowHint.setVisible(!planning);
+			planHint.setVisible(planning);
+			setBusy(busy);
+			c.revalidate();
+			c.repaint();
+		}
+
+		/** Today and the days after it. A picked day stays picked, also past midnight. */
+		private void fillDays(Instant now)
+		{
+			java.time.LocalDate today = now.atZone(zone).toLocalDate();
+			if (!days.isEmpty() && days.get(0).equals(today))
+			{
+				return;
+			}
+			java.time.LocalDate picked = day.getSelectedIndex() >= 0 ? days.get(day.getSelectedIndex()) : null;
+			filling = true;
+			days.clear();
+			day.removeAllItems();
+			for (int i = 0; i < Upcoming.DAYS; i++)
+			{
+				days.add(today.plusDays(i));
+				day.addItem(Upcoming.day(today.plusDays(i), today));
+			}
+			if (!days.contains(picked))
+			{
+				// Nothing picked yet, or that day has gone by: the first whole hour at least half an hour away.
+				java.time.ZonedDateTime next = now.atZone(zone).plusMinutes(89).truncatedTo(java.time.temporal.ChronoUnit.HOURS);
+				picked = next.toLocalDate();
+				time.setSelectedIndex(next.getHour() * 60 / STEP);
+			}
+			day.setSelectedIndex(Math.max(0, days.indexOf(picked)));
+			filling = false;
+			String city = zone.getId().substring(zone.getId().lastIndexOf('/') + 1).replace('_', ' ');
+			whenLabel.setText("When (your time, " + city + ")");
+		}
+
+		private Instant start()
+		{
+			int d = day.getSelectedIndex();
+			return d < 0 || d >= days.size() ? null : Upcoming.start(days.get(d), Math.max(0, time.getSelectedIndex()) * STEP, zone);
+		}
+
+		private static boolean inFuture(Instant start)
+		{
+			return start != null && start.isAfter(Instant.now());
+		}
+
+		/** "In 2h 15m" under the picked time. */
+		private void showStart()
+		{
+			if (filling || !canPlan)
+			{
+				return;
+			}
+			Instant start = start();
+			boolean ok = inFuture(start);
+			String left = ok ? ClanView.countdown(Instant.now(), start) : null;
+			startsIn.setText(!ok ? "That time has passed" : "now".equals(left) ? "In less than a minute" : "In " + left);
+			startsIn.setForeground(ok ? PanelParts.TODO : PanelParts.BAD);
+			setBusy(busy);
+		}
+
+		/** Most places a planned group can have. */
+		private static int places(ClanData.GroupActivity a)
+		{
+			return capped(a) ? Math.max(2, a.getMaxSize()) : MAX_SEATS;
+		}
+
+		private int total()
+		{
+			return counts.values().stream().mapToInt(Integer::intValue).sum();
+		}
+
+		/** One place in each role up to the activity's usual size, and the rest in the last role. */
+		private void fillRoles()
+		{
+			counts.clear();
+			ClanData.GroupActivity a = selected();
+			List<String> names = new ArrayList<>();
+			for (String role : ClanView.orEmpty(a != null ? a.getRoles() : null))
+			{
+				if (role != null && !role.trim().isEmpty() && !names.contains(role))
+				{
+					names.add(role);
+				}
+			}
+			if (names.isEmpty())
+			{
+				names = Upcoming.ROLES;
+			}
+			int want = Math.min(places(a), Math.max(2, a != null && a.getDefaultSize() != null ? a.getDefaultSize() : 4));
+			for (String role : names)
+			{
+				counts.put(role, total() < want ? 1 : 0);
+			}
+			counts.merge(names.get(names.size() - 1), want - total(), Integer::sum);
+			drawRoles();
+		}
+
+		private void drawRoles()
+		{
+			int total = total();
+			int places = places(selected());
+			rolesLabel.setText("Roles (" + total + " places)");
+			roleRows.removeAll();
+			counts.forEach((role, n) ->
+			{
+				JPanel right = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 8, 0));
+				right.setOpaque(false);
+				right.add(step("-", n > 0 && total > 2, () -> counts.put(role, n - 1)));
+				right.add(PanelParts.plain(String.valueOf(n), n > 0 ? TEXT : QUIET));
+				right.add(step("+", total < places, () -> counts.put(role, n + 1)));
+				roleRows.add(wide(PanelParts.spread(PanelParts.plain(role, n > 0 ? TEXT : QUIET), right)));
+			});
+			String picked = (String) myRole.getSelectedItem();
+			myRole.removeAllItems();
+			counts.forEach((role, n) ->
+			{
+				if (n > 0)
+				{
+					myRole.addItem(role);
+				}
+			});
+			if (picked != null && counts.getOrDefault(picked, 0) > 0)
+			{
+				myRole.setSelectedItem(picked);
+			}
+			setBusy(busy);
+			revalidate();
+			repaint();
+		}
+
+		private JLabel step(String sign, boolean on, Runnable change)
+		{
+			if (!on)
+			{
+				return PanelParts.plain(sign, PanelParts.LINE);
+			}
+			return PanelParts.link(sign, () ->
+			{
+				change.run();
+				drawRoles();
+			});
 		}
 
 		/** Mode and size choices for the picked activity. */
@@ -785,6 +1091,7 @@ final class GroupTabs
 			}
 			ffa.setVisible(a != null && a.isLoot());
 			ffa.setSelected(false);
+			fillRoles();
 			revalidate();
 		}
 
@@ -819,9 +1126,30 @@ final class GroupTabs
 			{
 				text = text.substring(0, NOTE_LIMIT);
 			}
+			boolean planning = isLater();
+			Instant start = planning ? start() : null;
+			if (planning && !inFuture(start))
+			{
+				showStart();
+				return null;
+			}
+			List<ClanData.GroupRole> roles = new ArrayList<>();
+			if (planning)
+			{
+				counts.forEach((role, n) ->
+				{
+					if (n > 0)
+					{
+						roles.add(new ClanData.GroupRole(role, n));
+					}
+				});
+				seats = total();
+				mass = false;
+			}
 			return new Values(a, mode.isVisible() ? (String) mode.getSelectedItem() : null, seats, mass,
 				a.isLoot() ? (ffa.isSelected() ? "ffa" : "split") : null, text.isEmpty() ? null : text, voice.isSelected(),
-				voice.isSelected() && voiceLimit.isSelected(), approval.isSelected());
+				voice.isSelected() && voiceLimit.isSelected(), approval.isSelected(), start, roles,
+				planning ? (String) myRole.getSelectedItem() : null);
 		}
 
 		/** The activity can't go past its maxSize: it has one of 8 or less, and isn't marked as a mass. */
@@ -830,9 +1158,13 @@ final class GroupTabs
 			return a != null && !a.isMass() && a.getMaxSize() != null && a.getMaxSize() <= MAX_SEATS;
 		}
 
-		/** Empties the note after a group is started. */
+		/** Empties the note after a group is started, and folds the form away once one is planned. */
 		void reset()
 		{
+			if (isLater())
+			{
+				show(false, later);
+			}
 			note.setText("");
 			ffa.setSelected(false);
 		}

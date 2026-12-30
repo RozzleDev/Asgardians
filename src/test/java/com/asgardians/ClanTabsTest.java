@@ -36,7 +36,7 @@ public class ClanTabsTest
 		public void chooseTile(ClanData.Event event, ClanData.Drop drop, ClanData.TileOption tile) { }
 	};
 
-	private static final ClanTabs.UiActions UI_ACTIONS = new ClanTabs.UiActions()
+	static final ClanTabs.UiActions UI_ACTIONS = new ClanTabs.UiActions()
 	{
 		public void eventsPage(String page) { }
 		public void event(String eventId) { }

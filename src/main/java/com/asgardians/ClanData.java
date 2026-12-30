@@ -128,6 +128,14 @@ final class ClanData
 		private String prizes;
 		/** The competition on Wise Old Man. Optional; only wiseoldman.net links are opened. */
 		private String womUrl;
+		/** BOTW and SOTW: the boss or skill, as Wise Old Man names it, e.g. "vorkath" or "slayer". Optional. */
+		private String metric;
+		/** The member's whole kill count or XP in it when Wise Old Man last checked them (not the gain). Optional. */
+		private Long myTotal;
+		/** When Wise Old Man last checked the member. Optional. */
+		private String myUpdatedAt;
+		/** When the website loaded these standings from Wise Old Man. Optional. */
+		private String standingsAt;
 
 		boolean isLive()
 		{
@@ -675,6 +683,8 @@ final class ClanData
 		private String shortName;
 		/** Short names for modes, e.g. {"Hard mode": "HM"}. Optional; a mode without one is shown in full. */
 		private java.util.Map<String, String> modeShorts;
+		/** Roles to pick from when planning a group. Optional; see {@link Upcoming#ROLES}. */
+		private List<String> roles;
 	}
 
 	/** GET /plugin/groups, POST /plugin/groups/checkin, and the reply to every group action. */
@@ -682,6 +692,8 @@ final class ClanData
 	static class GroupList
 	{
 		private List<Group> groups;
+		/** Groups planned for later. Null when the website can't plan groups yet; empty when there are none. */
+		private List<Group> upcoming;
 		/** The ID of the group this member is in, or null. */
 		private String mine;
 		/** Why this member is no longer in a group, once: away, kicked, closed or removed; or declined for a request. */
@@ -701,13 +713,23 @@ final class ClanData
 
 		Group find(String id)
 		{
+			return find(groups, id);
+		}
+
+		Group findUpcoming(String id)
+		{
+			return find(upcoming, id);
+		}
+
+		private static Group find(List<Group> groups, String id)
+		{
 			if (id == null || groups == null)
 			{
 				return null;
 			}
 			for (Group g : groups)
 			{
-				if (id.equals(g.getId()))
+				if (g != null && id.equals(g.getId()))
 				{
 					return g;
 				}
@@ -745,6 +767,19 @@ final class ClanData
 		private boolean approval;
 		/** Players waiting for the host to accept them. Sent to the group's members. */
 		private List<GroupMember> requests;
+		/** Planned groups: when it starts, in UTC. */
+		private String startsAt;
+		/** Planned groups: how many of each role the host wants. */
+		private List<GroupRole> roles;
+		/** Planned groups: a Discord voice channel is made at the start. */
+		private boolean voiceAtStart;
+		/** Planned groups: this member has asked to join and is waiting for the host. */
+		private boolean asked;
+
+		Instant start()
+		{
+			return parse(startsAt);
+		}
 
 		/** "Theatre of Blood (Hard mode)". */
 		String getTitle()
@@ -801,6 +836,18 @@ final class ClanData
 		private String rsn;
 		/** Their kill count for the group's content, when their plugin knows it. */
 		private Integer kc;
+		/** Planned groups: the role they took, as named in the group's roles. */
+		private String role;
+	}
+
+	/** A role in a planned group and how many places it has. */
+	@Data
+	@lombok.NoArgsConstructor
+	@lombok.AllArgsConstructor
+	static class GroupRole
+	{
+		private String name;
+		private int count;
 	}
 
 	/** One item a tile asks for, and how many of it are accepted. */

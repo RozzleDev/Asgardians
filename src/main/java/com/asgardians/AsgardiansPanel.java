@@ -615,7 +615,8 @@ class AsgardiansPanel extends PluginPanel
 	}
 
 	/**
-	 * The latest Santa Claws page. {@code page} null with no error means there's no event (the Home tile hides);
+	 * The latest Santa Claws page. {@code page} null with no error means there's no event. The Home tile hides then,
+	 * and once the event is over even if the website still sends it;
 	 * {@code error} keeps the last page on show with a warning.
 	 */
 	void updateSanta(SantaData.Page page, String notConnected, String error, java.time.Instant now)
@@ -632,14 +633,25 @@ class AsgardiansPanel extends PluginPanel
 		santaNotConnected = notConnected;
 		santaError = error;
 		santaNow = now;
-		boolean on = santaPage != null && santaPage.getBoard() != null && santaPage.getBoard().getEvent() != null;
-		santaRow.setVisible(on);
+		santaRow.setVisible(santaPage != null && santaPage.getBoard() != null && !santaPage.getBoard().isOver());
 		updateTiles();
 		drawSanta();
 		if (SANTA.equals(page))
 		{
 			updateHeader();
 		}
+	}
+
+	/** The event's end came while the panel was open: hide the Home tile without waiting for the website. */
+	void endSanta()
+	{
+		santaRow.setVisible(false);
+	}
+
+	/** Whether the Santa Claws tile is on Home. */
+	boolean santaTileShown()
+	{
+		return santaRow.isVisible();
 	}
 
 	/** Opens a drop category, for pictures of the page. */
@@ -1168,9 +1180,14 @@ class AsgardiansPanel extends PluginPanel
 		{
 			ClanData.Group mine = list.getGroups() != null ? list.mineGroup() : null;
 			int open = list.getGroups() != null ? list.getGroups().size() : 0;
+			List<ClanData.Group> planned = Upcoming.mine(list, lastGroups.getMe());
+			ClanData.Group next = mine == null && !planned.isEmpty() ? planned.get(0) : null;
+			int later = Upcoming.sorted(list).size();
 			ClanData.GroupActivity activity = mine != null ? GroupTabs.activity(mine, lastGroups.getActivities()) : null;
 			tiles.get(GROUPS).setLine(mine != null ? "In: " + Groups.shortTitle(mine, activity)
-				: open == 0 ? "None open" : open + " open", mine != null ? HIGHLIGHT : open > 0 ? GOOD : QUIET);
+				: next != null ? Groups.shortTitle(next, GroupTabs.activity(next, lastGroups.getActivities())) + " " + Upcoming.time(next.start(), lastGroups.getZone())
+				: open == 0 ? (later > 0 ? later + " planned" : "None open") : open + " open" + (later > 0 ? ", " + later + " planned" : ""),
+				mine != null || next != null ? HIGHLIGHT : open > 0 || later > 0 ? GOOD : QUIET);
 		}
 		else
 		{
@@ -1638,6 +1655,12 @@ class AsgardiansPanel extends PluginPanel
 	boolean partyShown()
 	{
 		return partyShown;
+	}
+
+	/** Opens the "Start a group" form on Now or Later, or folds it (previews). */
+	void showGroupForm(boolean open, boolean later)
+	{
+		groupForm.show(open, later);
 	}
 
 	/** Clears the "Start a group" note once a group has started. */

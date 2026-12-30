@@ -539,6 +539,10 @@ final class SantaTabs
 		{
 			return "Every boss is down. Merry Christmas, Asgardians!";
 		}
+		if (board.isOver())
+		{
+			return "This event has ended";
+		}
 		if (ev.isUpcoming())
 		{
 			return ev.start() != null ? "Starts in " + ClanView.countdown(now, ev.start()) : "Starting soon";

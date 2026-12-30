@@ -78,6 +78,12 @@ final class Groups
 		}
 		if (was == null || !was.getId().equals(is.getId()))
 		{
+			ClanData.Group planned = before.findUpcoming(is.getId());
+			if (planned != null && planned.has(me))
+			{
+				// A planned group starting: Upcoming.changes says so.
+				return out;
+			}
 			if (DropRecorder.sameRsn(is.getHost(), me))
 			{
 				out.add("Your " + is.getTitle() + " group is open on " + world(is) + (is.isApproval()
@@ -166,7 +172,7 @@ final class Groups
 		for (ClanData.Group g : orEmpty(now.getGroups()))
 		{
 			if (g != null && g.getId() != null && before.find(g.getId()) == null && !DropRecorder.sameRsn(g.getHost(), me)
-				&& !g.isFull() && rings.test(g.getActivity()))
+				&& !g.has(me) && !g.isFull() && rings.test(g.getActivity()))
 			{
 				out.add(g);
 			}
@@ -257,7 +263,7 @@ final class Groups
 		return g.getWorld() != null ? "W" + g.getWorld() : "the host's world";
 	}
 
-	private static String possessive(String name)
+	static String possessive(String name)
 	{
 		if (name == null)
 		{

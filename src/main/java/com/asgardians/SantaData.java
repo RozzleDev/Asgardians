@@ -76,6 +76,31 @@ final class SantaData
 			List<Encounter> list = orEmpty(encounters);
 			return activeIndex >= 0 && activeIndex < list.size() ? list.get(activeIndex) : null;
 		}
+
+		/**
+		 * How long until the event's end by the website's own clock (so a wrong computer clock doesn't matter);
+		 * negative once it has passed, null when the website doesn't say.
+		 */
+		Long millisLeft()
+		{
+			Instant end = event != null ? event.end() : null;
+			Instant sent = ClanData.parse(now);
+			return end != null && sent != null ? end.toEpochMilli() - sent.toEpochMilli() : null;
+		}
+
+		/**
+		 * The event is over: time ran out, or the end date has passed. Beating every boss early isn't the end by itself,
+		 * so the clan keeps its victory page until the end date.
+		 */
+		boolean isOver()
+		{
+			if (event == null)
+			{
+				return true;
+			}
+			Long left = millisLeft();
+			return "ended".equals(event.getStatus()) || (left != null ? left <= 0 : "complete".equals(event.getStatus()));
+		}
 	}
 
 	/** One log entry, as much as the panel needs: a hit is who landed which drop. */
@@ -114,7 +139,7 @@ final class SantaData
 	static class Event
 	{
 		String name;
-		/** upcoming, live or complete. */
+		/** upcoming, live, ended (time ran out) or complete (every boss beaten); inactive while staff preview it. */
 		String status;
 		String startsAt;
 		String endsAt;

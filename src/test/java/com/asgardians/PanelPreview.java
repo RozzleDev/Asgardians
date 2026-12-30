@@ -110,6 +110,26 @@ public class PanelPreview
 			AsgardiansPanel.MEMBERS, AsgardiansPanel.DROPS, AsgardiansPanel.LEADERBOARD, AsgardiansPanel.PROFILE, AsgardiansPanel.MEMBER,
 			AsgardiansPanel.NEWS, AsgardiansPanel.PBS, AsgardiansPanel.SETTINGS, AsgardiansPanel.STAFF, AsgardiansPanel.STAFF_RANKS, AsgardiansPanel.STAFF_MOTD})
 		{
+			if (page.equals(AsgardiansPanel.GROUPS))
+			{
+				panel.show(page);
+				save(frame, panel, new File(dir, "panel-groups.png"));
+				panel.updateGroups(new GroupTabs.Input(planned(), activities(), false, null, "Rozzle", Map.of("rozzle", 416, "clo", 416), false,
+					false, NOW, ZONE, null));
+				panel.setPreferredSize(new Dimension(242, 1300));
+				frame.pack();
+				save(frame, panel, new File(dir, "panel-groups-upcoming.png"));
+				// The form counts from the real clock, so a day ahead of now is always in the future.
+				panel.updateGroups(new GroupTabs.Input(GroupsTest.list("{\"groups\":[],\"upcoming\":[]}"), activities(), false, null, "Rozzle",
+					Map.of("rozzle", 416), false, false, java.time.Instant.now(), ZONE, null));
+				panel.showGroupForm(true, true);
+				save(frame, panel, new File(dir, "panel-groups-later.png"));
+				panel.setPreferredSize(new Dimension(242, 900));
+				frame.pack();
+				panel.updateGroups(new GroupTabs.Input(groups(), activities(), false, null, "Rozzle", Map.of("rozzle", 416, "clo", 416), false,
+					false, NOW, ZONE, null));
+				continue;
+			}
 			if (page.equals(AsgardiansPanel.LEADERBOARD))
 			{
 				panel.show(page);
@@ -445,6 +465,7 @@ public class PanelPreview
 			+ "\"signup\":{\"open\":true,\"count\":34,\"myStatus\":\"none\"}},"
 			+ "{\"id\":\"botw\",\"name\":\"BOTW: Vorkath\",\"type\":\"botw\",\"status\":\"live\",\"startsAt\":\"2026-11-03T19:00:00Z\","
 			+ "\"endsAt\":\"2026-11-10T19:00:00Z\",\"myProgress\":\"14 kills\",\"myRank\":4,\"participants\":38,"
+			+ "\"metric\":\"vorkath\",\"myTotal\":512,\"myUpdatedAt\":\"2026-11-08T10:00:00Z\",\"standingsAt\":\"2026-11-08T11:48:00Z\","
 			+ "\"prizes\":\"1st 50M · 2nd 25M · 3rd 10M\",\"womUrl\":\"https://wiseoldman.net/competitions/1\","
 			+ "\"standings\":[{\"rank\":1,\"rsn\":\"Clo\",\"value\":\"31\"},{\"rank\":2,\"rsn\":\"Str4tty\",\"value\":\"22\"},"
 			+ "{\"rank\":3,\"rsn\":\"pricey\",\"value\":\"17\"},{\"rank\":4,\"rsn\":\"Rozzle\",\"value\":\"14\"},{\"rank\":5,\"rsn\":\"Freya\",\"value\":\"9\"}]},"
@@ -495,7 +516,8 @@ public class PanelPreview
 			+ "{\"skill\":\"Agility\",\"rows\":[{\"rank\":1,\"rsn\":\"Thor\",\"value\":\"1.9M\"}]}]}]}",
 			ClanData.LeaderboardList.class).getBoards();
 		return new ClanTabs.Input(view, Map.of("rozzle", 416, "clo", 416, "str4tty", 416, "pricey", 302), 1, null, ZONE, NOW,
-			AsgardiansConfig.DEFAULT_API_ADDRESS, Map.of(), Set.of(), Set.of(), Map.of(ClanTabs.MONTH, boards));
+			AsgardiansConfig.DEFAULT_API_ADDRESS, Map.of(), Set.of(), Set.of(), Map.of(ClanTabs.MONTH, boards), "Rozzle",
+			LiveStandings.waiting(view, boss -> 514L, skill -> null, NOW));
 	}
 
 	private static List<ClanData.Drop> eventDrops()
@@ -553,6 +575,22 @@ public class PanelPreview
 			+ "\"pbs\":[{\"rsn\":\"Rozzle\",\"boss\":\"Theatre of Blood\",\"teamSize\":\"4\",\"seconds\":892.4,\"kc\":40,\"at\":\"2026-11-08T08:00:00Z\"}],"
 			+ "\"records\":[" + tob + "," + tob5 + "," + vork + "," + nex + "," + temp + "," + extra + "]"
 			+ "}", ClanData.StatsFeed.class);
+	}
+
+	/** Planned groups, around {@link #NOW}. */
+	private static ClanData.GroupList planned()
+	{
+		String roles = "\"roles\":[{\"name\":\"Melee\",\"count\":1},{\"name\":\"Range\",\"count\":1},{\"name\":\"Mage\",\"count\":1},{\"name\":\"Any role\",\"count\":1}]";
+		return GroupsTest.list("{\"mine\":null,\"groups\":[{\"id\":\"g2\",\"activity\":\"nex\",\"name\":\"Nex\",\"world\":302,\"loot\":\"ffa\",\"host\":\"Thor\","
+			+ "\"members\":[{\"rsn\":\"Thor\"},{\"rsn\":\"pricey\"}]}],\"upcoming\":["
+			+ "{\"id\":\"u1\",\"activity\":\"tob\",\"name\":\"Theatre of Blood\",\"mode\":\"Hard mode\",\"size\":4,\"loot\":\"split\",\"host\":\"Rozzle\","
+			+ "\"startsAt\":\"2026-11-08T14:15:00Z\",\"voiceAtStart\":true,\"note\":\"300+ kc\"," + roles + ",\"members\":[{\"rsn\":\"Rozzle\",\"role\":\"Melee\"},"
+			+ "{\"rsn\":\"Clo\",\"role\":\"Range\"},{\"rsn\":\"Str4tty\",\"role\":\"Any role\"}]},"
+			+ "{\"id\":\"u2\",\"activity\":\"tob\",\"name\":\"Theatre of Blood\",\"mode\":\"Hard mode\",\"size\":4,\"loot\":\"split\",\"host\":\"Freya\","
+			+ "\"startsAt\":\"2026-11-08T20:00:00Z\"," + roles + ",\"members\":[{\"rsn\":\"Freya\",\"role\":\"Melee\"},{\"rsn\":\"Thor\",\"role\":\"Range\"},"
+			+ "{\"rsn\":\"pricey\",\"role\":\"Any role\"}]},"
+			+ "{\"id\":\"u3\",\"activity\":\"nex\",\"name\":\"Nex\",\"size\":5,\"loot\":\"ffa\",\"host\":\"Heimdall\",\"startsAt\":\"2026-11-09T19:30:00Z\","
+			+ "\"roles\":[{\"name\":\"Any role\",\"count\":5}],\"members\":[{\"rsn\":\"Heimdall\",\"role\":\"Any role\"},{\"rsn\":\"Dolorosa\",\"role\":\"Any role\"}]}]}");
 	}
 
 	private static ClanData.GroupList groups()

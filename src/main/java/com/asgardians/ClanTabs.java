@@ -55,6 +55,36 @@ final class ClanTabs
 		java.util.Set<String> busy;
 		/** Leaderboards by period: WEEK, MONTH, YEAR and ALL. */
 		Map<String, List<ClanData.Leaderboard>> leaderboards;
+		/** The member's name, or null. */
+		String rsn;
+		/** The member's own kills or XP Wise Old Man hasn't counted yet, by event ID (see {@link LiveStandings}). */
+		Map<String, Long> waiting;
+
+		Input(ClanView view, Map<String, Integer> online, long lastReadAnnouncementId, String notConnected, ZoneId zone, Instant now,
+			String address, Map<String, ClanData.SignupList> signupLists, java.util.Set<String> expanded, java.util.Set<String> busy,
+			Map<String, List<ClanData.Leaderboard>> leaderboards)
+		{
+			this(view, online, lastReadAnnouncementId, notConnected, zone, now, address, signupLists, expanded, busy, leaderboards, null, Map.of());
+		}
+
+		Input(ClanView view, Map<String, Integer> online, long lastReadAnnouncementId, String notConnected, ZoneId zone, Instant now,
+			String address, Map<String, ClanData.SignupList> signupLists, java.util.Set<String> expanded, java.util.Set<String> busy,
+			Map<String, List<ClanData.Leaderboard>> leaderboards, String rsn, Map<String, Long> waiting)
+		{
+			this.view = view;
+			this.online = online;
+			this.lastReadAnnouncementId = lastReadAnnouncementId;
+			this.notConnected = notConnected;
+			this.zone = zone;
+			this.now = now;
+			this.address = address;
+			this.signupLists = signupLists;
+			this.expanded = expanded;
+			this.busy = busy;
+			this.leaderboards = leaderboards;
+			this.rsn = rsn;
+			this.waiting = waiting;
+		}
 	}
 
 	/** Choices the member has made in the panel, kept by the panel between redraws. */
@@ -302,6 +332,10 @@ final class ClanTabs
 			{
 				column.add(Box.createVerticalStrut(5));
 				addLeft(column, liveCard(event, in, uiActions));
+				if (LiveStandings.isCompetition(event.getEvent()))
+				{
+					standings(column, event.getEvent(), in, LiveStandings.TOP);
+				}
 			}
 		}
 		if (!upcoming.isEmpty())
@@ -320,6 +354,43 @@ final class ClanTabs
 			addCard(column, card);
 		}
 		addCard(column, footer(view, in, refresh));
+	}
+
+	/**
+	 * A competition's places, the member's own marked, with what Wise Old Man hasn't counted for them yet in yellow. The
+	 * places stay Wise Old Man's, as the prizes do. Adds nothing when there are no standings.
+	 */
+	private static boolean standings(JPanel column, ClanData.Event event, Input in, int count)
+	{
+		ClanData.Leaderboard board = LiveStandings.of(event, in.getLeaderboards(), in.getRsn());
+		if (board == null)
+		{
+			return false;
+		}
+		String waiting = LiveStandings.waitingText(event, in.getWaiting().get(event.getId()));
+		for (ClanData.LeaderboardRow row : LiveStandings.top(board, count))
+		{
+			boolean mine = row == board.getMe() || LiveStandings.mine(row, board.getMe());
+			Card card = rankCard(row, mine);
+			if (mine && waiting != null)
+			{
+				JLabel more = PanelParts.plain(waiting, PanelParts.TODO);
+				// Under the name, past the place number.
+				more.setBorder(new javax.swing.border.EmptyBorder(2, 28, 0, 0));
+				more.setToolTipText("Yours since Wise Old Man last checked you. Prizes go by Wise Old Man.");
+				card.addWide(more);
+			}
+			column.add(Box.createVerticalStrut(3));
+			addLeft(column, card);
+		}
+		Instant at = ClanData.parse(event.getStandingsAt());
+		if (at != null)
+		{
+			column.add(Box.createVerticalStrut(3));
+			addLeft(column, PanelParts.plain("From Wise Old Man, " + ClanView.ago(at, in.getNow()), QUIET));
+		}
+		column.add(Box.createVerticalStrut(4));
+		return true;
 	}
 
 	// ---- event cards ----
@@ -731,23 +802,20 @@ final class ClanTabs
 				int n = event.getParticipants();
 				mine.addWide(PanelParts.progress(n - event.getMyRank() + 1, n, null));
 			}
+			String waiting = LiveStandings.waitingText(event, in.getWaiting().get(event.getId()));
+			if (waiting != null)
+			{
+				mine.gap();
+				mine.add(PanelParts.plain(waiting, PanelParts.TODO));
+			}
 			column.add(Box.createVerticalStrut(4));
 			addLeft(column, mine);
 		}
 
-		List<ClanData.LeaderboardRow> standings = ClanView.orEmpty(event.getStandings());
-		if (!standings.isEmpty())
+		if (LiveStandings.of(event, in.getLeaderboards(), in.getRsn()) != null)
 		{
 			addCard(column, PanelParts.section("Standings"));
-			for (ClanData.LeaderboardRow r : standings)
-			{
-				if (r == null)
-				{
-					continue;
-				}
-				column.add(Box.createVerticalStrut(4));
-				addLeft(column, rankCard(r, r.getRank() != null && r.getRank().equals(event.getMyRank())));
-			}
+			standings(column, event, in, Integer.MAX_VALUE);
 		}
 
 		if (event.getPrizes() != null)

@@ -233,6 +233,8 @@ public class AsgardiansPlugin extends Plugin
 	private volatile long lastActivitiesFetch;
 	private final AtomicBoolean groupsPolling = new AtomicBoolean();
 	private ScheduledFuture<?> groupTask;
+	/** Planned groups the member has been reminded about, so each start is announced once. */
+	private final Set<String> groupReminders = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
 	private ClanFetcher clanFetcher;
 	private CodewordOverlay codewordOverlay;
@@ -736,7 +738,11 @@ public class AsgardiansPlugin extends Plugin
 			xpSentTotal = -1;
 			lastXp.clear();
 			santaXp.clear();
+			seenKills.clear();
 			santaXpDirty = false;
+			// One fresh look at the next login, in case staff moved the end date or started a new event.
+			santaOver = false;
+			lastSantaFetch = 0;
 			myActivity = null;
 			loginNewsPending = true;
 			executor.execute(this::flush);
@@ -919,6 +925,11 @@ public class AsgardiansPlugin extends Plugin
 			if (kc != null)
 			{
 				recorder.killCount(kc, now);
+				if (sharing)
+				{
+					seenKills.merge(LiveStandings.key(kc.getSource()), (long) kc.getCount(), Math::max);
+					waitingStale = true;
+				}
 				if (!progressAccepted())
 				{
 					return;
@@ -1023,7 +1034,12 @@ public class AsgardiansPlugin extends Plugin
 		}
 		fetchEggs();
 		// Santa Claws: every tick while its page is open (attacks have countdowns), otherwise every few minutes for the tile.
-		if ((shown != null && AsgardiansPanel.SANTA.equals(shown.page())) || now - lastSantaFetch >= SANTA_IDLE_MILLIS)
+		// Nothing at all once the event is over.
+		if (santaEndsAt > 0 && now >= santaEndsAt && !santaOver)
+		{
+			endSanta();
+		}
+		if (!santaOver && ((shown != null && AsgardiansPanel.SANTA.equals(shown.page())) || now - lastSantaFetch >= SANTA_IDLE_MILLIS))
 		{
 			fetchSanta();
 		}
@@ -1308,7 +1324,7 @@ public class AsgardiansPlugin extends Plugin
 		ClanTabs.Input input = new ClanTabs.Input(clanView, online, read != null ? parseLong(read) : 0, notConnected,
 			java.time.ZoneId.systemDefault(), java.time.Instant.now(), apiAddress(),
 			new java.util.HashMap<>(signupLists), new java.util.HashSet<>(signupsOpen), new java.util.HashSet<>(signupsBusy),
-			new java.util.HashMap<>(leaderboards));
+			new java.util.HashMap<>(leaderboards), who != null ? who.getRsn() : null, shownWaiting = waitingForWom());
 		StatsTabs.Input statsInput = new StatsTabs.Input(stats, statsUnsupported,
 			notConnected == null ? null : who == null || client.getGameState() != GameState.LOGGED_IN
 				? "Log in to see clan stats." : !sharing
@@ -1363,9 +1379,10 @@ public class AsgardiansPlugin extends Plugin
 		}
 		ClanData.GroupList list = groups;
 		boolean inGroup = list != null && list.getMine() != null;
+		remindGroups(list, who.getRsn());
 		AsgardiansPanel shown = panel;
 		long every = groupsUnsupported ? GROUP_UNSUPPORTED_MILLIS
-			: inGroup || (shown != null && shown.groupsShown()) ? GROUP_IN_GROUP_MILLIS
+			: inGroup || (shown != null && shown.groupsShown()) || Upcoming.soon(list, who.getRsn(), java.time.Instant.now()) ? GROUP_IN_GROUP_MILLIS
 			: anyBellRings() ? GROUP_ALERT_MILLIS : GROUP_IDLE_MILLIS;
 		long now = System.currentTimeMillis();
 		if (now - lastGroupsPoll < every || !groupsPolling.compareAndSet(false, true))
@@ -1416,6 +1433,23 @@ public class AsgardiansPlugin extends Plugin
 		}
 	}
 
+	/** Reminds the member in chat 15 minutes before a planned group they're in, with their role and the world. */
+	private void remindGroups(ClanData.GroupList list, String me)
+	{
+		java.time.Instant now = java.time.Instant.now();
+		java.time.Instant loaded = groupsFetchedAt;
+		if (loaded == null || loaded.isBefore(now.minusMillis(GROUP_IDLE_MILLIS * 2)))
+		{
+			// An old list, such as from before logging out: the group may have been cancelled since. Wait for a new one.
+			return;
+		}
+		for (ClanData.Group g : Upcoming.due(list, me, now, groupReminders))
+		{
+			String line = Upcoming.reminder(g, Groups.shortTitle(g, activity(g.getActivity())), me, now);
+			clientThread.invokeLater(() -> chat(line));
+		}
+	}
+
 	/** A new group list from the website: chat lines for what changed, the RuneLite party, and a redraw. */
 	private void applyGroups(ClanData.GroupList now)
 	{
@@ -1432,6 +1466,8 @@ public class AsgardiansPlugin extends Plugin
 			groups = now;
 			groupsFetchedAt = java.time.Instant.now();
 			lines = Groups.changes(before, now, me, leftGroupOnPurpose);
+			lines.addAll(Upcoming.changes(before, now, me, leftGroupOnPurpose, g -> Groups.shortTitle(g, activity(g.getActivity())),
+				java.time.Instant.now(), java.time.ZoneId.systemDefault()));
 			Map<String, Boolean> choices = groupBells();
 			Map<String, Boolean> screens = groupScreens();
 			boolean alertsOn = config.groupAlerts();
@@ -1449,6 +1485,13 @@ public class AsgardiansPlugin extends Plugin
 				}
 			}
 			if (before != null && before.getMine() != null && !before.getMine().equals(now.getMine()))
+			{
+				leftGroupOnPurpose = null;
+			}
+			// So has leaving, cancelling or taking back a request for a planned group.
+			ClanData.Group planned = before != null ? before.findUpcoming(leftGroupOnPurpose) : null;
+			ClanData.Group still = now.findUpcoming(leftGroupOnPurpose);
+			if (planned != null && (still == null || !still.has(me) && !still.isAsked()))
 			{
 				leftGroupOnPurpose = null;
 			}
@@ -2292,10 +2335,28 @@ public class AsgardiansPlugin extends Plugin
 				body.addProperty("voice", v.isVoice());
 				body.addProperty("voiceLimit", v.isVoiceLimit());
 				body.addProperty("approval", v.isApproval());
-				body.addProperty("world", client.getWorld());
+				if (v.getStartsAt() != null)
+				{
+					// Planned for later: the host sets the world nearer the time.
+					body.addProperty("startsAt", v.getStartsAt().toString());
+					com.google.gson.JsonArray roles = new com.google.gson.JsonArray();
+					for (ClanData.GroupRole r : v.getRoles())
+					{
+						com.google.gson.JsonObject role = new com.google.gson.JsonObject();
+						role.addProperty("name", r.getName());
+						role.addProperty("count", r.getCount());
+						roles.add(role);
+					}
+					body.add("roles", roles);
+					body.addProperty("role", v.getRole());
+				}
+				else
+				{
+					body.addProperty("world", client.getWorld());
+				}
 				body.addProperty("kc", groupKc(v.getActivity().getId()));
 				// The website names the group's RuneLite party (ASG1, ASG2…); every member's plugin then joins it.
-				groupAction("groups", body, "Couldn't start the group", () ->
+				groupAction("groups", body, v.getStartsAt() != null ? "Couldn't schedule the group" : "Couldn't start the group", () ->
 				{
 					AsgardiansPanel target = panel;
 					if (target != null)
@@ -2357,6 +2418,24 @@ public class AsgardiansPlugin extends Plugin
 			}
 
 			@Override
+			public void join(ClanData.Group group, String role)
+			{
+				// Planned for later, so the member stays in any group they're in now.
+				com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+				body.addProperty("role", role);
+				body.addProperty("kc", groupKc(group.getActivity()));
+				groupAction("groups/" + group.getId() + "/join", body, "Couldn't join the group", null);
+			}
+
+			@Override
+			public void setWorld(ClanData.Group group)
+			{
+				com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+				body.addProperty("world", client.getWorld());
+				groupAction("groups/" + group.getId() + "/world", body, "Couldn't set the world", null);
+			}
+
+			@Override
 			public void leave(ClanData.Group group)
 			{
 				leftGroupOnPurpose = group.getId();
@@ -2373,7 +2452,9 @@ public class AsgardiansPlugin extends Plugin
 				{
 					return;
 				}
-				if (list != null && group.getId().equals(list.getMine()))
+				ClanData.Group planned = list != null ? list.findUpcoming(group.getId()) : null;
+				ApiClient.AccountInfo who = account;
+				if (list != null && group.getId().equals(list.getMine()) || planned != null && who != null && planned.has(who.getRsn()))
 				{
 					leftGroupOnPurpose = group.getId();
 				}
@@ -2735,6 +2816,10 @@ public class AsgardiansPlugin extends Plugin
 	private volatile long lastSantaXpSent;
 	/** Whether Santa Claws is live, and which boss is up, from the last load. */
 	private volatile boolean santaLive;
+	/** When the event ends, by this computer's clock; 0 until the website has said. */
+	private volatile long santaEndsAt;
+	/** The event is over: nothing about it runs any more, apart from one check at each login. */
+	private volatile boolean santaOver;
 	private volatile int santaBossId = -1;
 	private String activityTarget;
 	private int activityTargetTick = -1;
@@ -2763,6 +2848,7 @@ public class AsgardiansPlugin extends Plugin
 		if (had == null || had != event.getXp())
 		{
 			santaXpDirty = true;
+			waitingStale = true;
 		}
 		Integer before = lastXp.put(event.getSkill(), event.getXp());
 		if (before != null && event.getXp() > before && event.getSkill() == Skill.SLAYER)
@@ -2774,6 +2860,68 @@ public class AsgardiansPlugin extends Plugin
 			activitySkill = event.getSkill().getName();
 			activitySkillTick = client.getTickCount();
 		}
+	}
+
+	/** Kill counts the game has shown this session, by {@link LiveStandings#key}. */
+	private final Map<String, Long> seenKills = new java.util.concurrent.ConcurrentHashMap<>();
+	/** A kill or XP came in since the Events page was last checked. */
+	private volatile boolean waitingStale;
+	/** What the Events page last showed as waiting for Wise Old Man. */
+	private volatile Map<String, Long> shownWaiting = Map.of();
+	/** How often new XP can redraw the Events page, in game ticks. */
+	private static final int WAITING_TICKS = 5;
+
+	/** Moves the member's own yellow number on the Events page soon after a kill or XP. Sends nothing. Client thread. */
+	private void maybeShowWaiting()
+	{
+		if (!waitingStale || client.getTickCount() % WAITING_TICKS != 0)
+		{
+			return;
+		}
+		waitingStale = false;
+		if (!waitingForWom().equals(shownWaiting))
+		{
+			refreshClanPanel();
+		}
+	}
+
+	/** The member's kills or XP that Wise Old Man hasn't counted yet, for each running BOTW and SOTW. Client thread. */
+	private Map<String, Long> waitingForWom()
+	{
+		return LiveStandings.waiting(clanView, this::killsNow, skill ->
+		{
+			for (Map.Entry<String, Long> e : santaXp.entrySet())
+			{
+				if (LiveStandings.key(e.getKey()).equals(skill))
+				{
+					return e.getValue();
+				}
+			}
+			return null;
+		}, java.time.Instant.now());
+	}
+
+	/** The member's kill count for a boss: RuneLite's own record, or what the game showed this session when that's higher. */
+	private Long killsNow(String boss)
+	{
+		Long best = seenKills.get(boss);
+		String profile = configManager.getRSProfileKey();
+		if (profile == null)
+		{
+			return best;
+		}
+		for (String name : configManager.getRSProfileConfigurationKeys(PersonalBest.KC_CONFIG_GROUP, profile, ""))
+		{
+			if (LiveStandings.key(name).equals(boss))
+			{
+				Integer kept = configManager.getRSProfileConfiguration(PersonalBest.KC_CONFIG_GROUP, name, Integer.class);
+				if (kept != null && (best == null || kept > best))
+				{
+					best = (long) kept;
+				}
+			}
+		}
+		return best;
 	}
 
 	/** Every few ticks: what the member is doing now. Client thread. */
@@ -2930,15 +3078,25 @@ public class AsgardiansPlugin extends Plugin
 			if (result.getStatus() == 204 || result.getStatus() == 404)
 			{
 				santaLive = false;
+				santaCodeword = null;
 				updateSantaHats(null);
 				SwingUtilities.invokeLater(() -> target.updateSanta(null, null, null, now));
 			}
 			else if (result.ok())
 			{
+				SantaData.Board board = result.getBody().getBoard();
+				Long left = board != null ? board.millisLeft() : null;
+				santaEndsAt = left != null ? System.currentTimeMillis() + left : 0;
+				SwingUtilities.invokeLater(() -> target.updateSanta(result.getBody(), null, null, now));
+				if (board != null && board.isOver())
+				{
+					endSanta();
+					return;
+				}
+				santaOver = false;
 				updateSantaHats(result.getBody().getHats());
 				noteSantaBoss(result.getBody());
 				announceSanta(result.getBody());
-				SwingUtilities.invokeLater(() -> target.updateSanta(result.getBody(), null, null, now));
 			}
 			else
 			{
@@ -2946,6 +3104,25 @@ public class AsgardiansPlugin extends Plugin
 				SwingUtilities.invokeLater(() -> target.updateSanta(null, null, error, now));
 			}
 		});
+	}
+
+	/**
+	 * Santa Claws is over: stops the page reloads, the XP sends, the chat messages, the codeword and the Santa hats, and
+	 * hides the Home tile. Works from the known end time, so it happens even while the website can't be reached.
+	 */
+	private void endSanta()
+	{
+		santaOver = true;
+		santaLive = false;
+		santaXpDirty = false;
+		santaBossId = -1;
+		santaCodeword = null;
+		updateSantaHats(null);
+		AsgardiansPanel shown = panel;
+		if (shown != null)
+		{
+			SwingUtilities.invokeLater(shown::endSanta);
+		}
 	}
 
 	/** The newest Santa Claws entry already turned into chat messages; -1 until the first page sets the starting point. */
@@ -3913,6 +4090,7 @@ public class AsgardiansPlugin extends Plugin
 		maybeReloadMap();
 		maybeSendXp();
 		sendPendingKcs(false);
+		maybeShowWaiting();
 		Map<Integer, Integer> captured = clogCapture.finishIfQuiet(client.getTickCount());
 		if (captured != null && captured.equals(lastClogCapture))
 		{
