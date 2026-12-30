@@ -212,6 +212,37 @@ final class PanelParts
 		}
 	}
 
+	/** The text, shortened with an ellipsis to fit. */
+	static String cutTo(java.awt.FontMetrics fm, String text, int width)
+	{
+		if (text == null || fm.stringWidth(text) <= width)
+		{
+			return text == null ? "" : text;
+		}
+		int n = text.length();
+		while (n > 0 && fm.stringWidth(text.substring(0, n).trim() + "…") > width)
+		{
+			n--;
+		}
+		return text.substring(0, n).trim() + "…";
+	}
+
+	/** Centred text with the game's black shadow, readable on any square. */
+	static void shadowed(java.awt.Graphics2D g, String text, int x, int y, Color colour)
+	{
+		int left = x - g.getFontMetrics().stringWidth(text) / 2;
+		g.setColor(Color.BLACK);
+		g.drawString(text, left + 1, y + 1);
+		g.setColor(colour);
+		g.drawString(text, left, y);
+	}
+
+	/** Game pictures grow only in whole steps, up to twice their size, so they stay sharp. They shrink freely. */
+	static double pixelScale(double scale)
+	{
+		return scale >= 2 ? 2 : Math.min(scale, 1);
+	}
+
 	/** Lays out cards top to bottom with a gap between. */
 	static JPanel column()
 	{

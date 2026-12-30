@@ -189,6 +189,11 @@ final class ClanTabs
 		{
 		}
 
+		/** Opens the board in a window of its own. */
+		default void popOut()
+		{
+		}
+
 		/** Picks a leaderboard. */
 		default void board(String title)
 		{
@@ -1003,12 +1008,7 @@ final class ClanTabs
 		ClanData.Event event = view.getEvent();
 		List<ClanData.Team> teams = view.teams();
 		ClanData.Team open = teams.isEmpty() ? null : openTeam(teams, ui.getTeams().get(event.getId()), ownTeam(view));
-		// The website may send every team's board (filed by team) or just the member's own.
-		ClanData.Board board = open != null ? view.boardOf(open.getId()) : null;
-		if (board == null)
-		{
-			board = view.getBoard();
-		}
+		ClanData.Board board = openBoard(view, open);
 		addCard(column, teamSummary(view, teams, board, in));
 
 		List<ClanData.Drop> choices = view.choices();
@@ -1093,6 +1093,57 @@ final class ClanTabs
 		addRecentDrops(column, view, teams, in, ui, uiActions);
 	}
 
+	/** The website may send every team's board (filed by team) or just the member's own. */
+	private static ClanData.Board openBoard(ClanView.EventView view, ClanData.Team open)
+	{
+		ClanData.Board board = open != null ? view.boardOf(open.getId()) : null;
+		return board != null ? board : view.getBoard();
+	}
+
+	/** The open team's board for a window of its own: the grid, and the picked tile's task beside it. */
+	static JPanel bigBoard(Input in, Ui ui, UiActions uiActions, javax.swing.JComponent controls)
+	{
+		ClanView.EventView view = in.getNotConnected() != null ? null : bingoEvent(in.getView(), ui.getEventId());
+		if (view == null)
+		{
+			return BoardWindow.message(in.getNotConnected() != null ? in.getNotConnected() : "There's no bingo running right now.");
+		}
+		List<ClanData.Team> teams = view.teams();
+		ClanData.Team open = teams.isEmpty() ? null : openTeam(teams, ui.getTeams().get(view.getEvent().getId()), ownTeam(view));
+		ClanData.Board board = openBoard(view, open);
+		List<ClanData.Tile> tiles = board != null ? ClanView.orEmpty(board.getTiles()) : List.of();
+		int n = board != null && !tiles.isEmpty() ? boardColumns(board.getColumns(), tiles.size()) : 0;
+		if (n <= 0)
+		{
+			return BoardWindow.message("This event has no board to show yet.");
+		}
+		int rows = (tiles.size() + n - 1) / n;
+		java.util.Set<Integer> inLine = new java.util.HashSet<>();
+		int lines = finishedLines(tiles, n, rows, inLine);
+		JPanel side = PanelParts.column();
+		addCard(side, controls);
+		Card card = new Card(null);
+		card.add(PanelParts.bold(open != null && open.getName() != null ? open.getName() : view.getEvent().getName(), TEXT));
+		long done = tiles.stream().filter(ClanData.Tile::isComplete).count();
+		card.gap();
+		card.addWide(PanelParts.progress(done, tiles.size(), done + " / " + tiles.size() + " tiles"));
+		card.add(small(lines + (lines == 1 ? " line done" : " lines done"), lines > 0 ? PanelParts.GOLD : QUIET));
+		card.add(small(when(view.getEvent(), in), GOOD));
+		addCard(side, card);
+		ClanData.Tile picked = tiles.stream().filter(t -> t.getId() != null && t.getId().equals(ui.getTileId())).findFirst().orElse(null);
+		if (picked != null)
+		{
+			selectedTile(side, picked, view, in, uiActions);
+		}
+		else
+		{
+			addCard(side, small("Click a tile to see its task.", QUIET));
+		}
+		int gap = 4;
+		return BoardWindow.page(BoardWindow.fitted(tileGrid(tiles, n, rows, gap, inLine, false, ui, uiActions),
+			w -> (w - gap * (n - 1)) / n * rows + gap * (rows - 1)), side);
+	}
+
 	/** The team card at the top: name and place, points, tiles done, and when the event ends. */
 	private static Card teamSummary(ClanView.EventView view, List<ClanData.Team> teams, ClanData.Board board, Input in)
 	{
@@ -1147,15 +1198,9 @@ final class ClanTabs
 		return card;
 	}
 
-	/** The board as a grid of tiles; a picked tile's task shows underneath. */
-	private static void boardView(JPanel column, List<ClanData.Tile> tiles, int n, Ui ui, UiActions uiActions, ClanView.EventView view,
-		Input in)
+	private static JPanel tileGrid(List<ClanData.Tile> tiles, int n, int rows, int gap, java.util.Set<Integer> inLine, boolean compact, Ui ui,
+		UiActions uiActions)
 	{
-		int rows = (tiles.size() + n - 1) / n;
-		java.util.Set<Integer> inLine = new java.util.HashSet<>();
-		int lines = finishedLines(tiles, n, rows, inLine);
-		boolean compact = n >= COMPACT_FROM;
-		int gap = n >= 7 ? 2 : 3;
 		JPanel grid = new JPanel(new java.awt.GridLayout(rows, n, gap, gap))
 		{
 			@Override
@@ -1173,15 +1218,10 @@ final class ClanTabs
 			}
 		};
 		grid.setOpaque(false);
-		ClanData.Tile picked = null;
 		for (int i = 0; i < tiles.size(); i++)
 		{
 			ClanData.Tile tile = tiles.get(i);
 			boolean selected = tile.getId() != null && tile.getId().equals(ui.getTileId());
-			if (selected)
-			{
-				picked = tile;
-			}
 			grid.add(new BingoTile(tile, selected, inLine.contains(i), compact,
 				() -> uiActions.tile(selected ? null : tile.getId())));
 		}
@@ -1192,9 +1232,26 @@ final class ClanTabs
 			empty.setOpaque(false);
 			grid.add(empty);
 		}
+		return grid;
+	}
+
+	/** The board as a grid of tiles; a picked tile's task shows underneath. */
+	private static void boardView(JPanel column, List<ClanData.Tile> tiles, int n, Ui ui, UiActions uiActions, ClanView.EventView view,
+		Input in)
+	{
+		int rows = (tiles.size() + n - 1) / n;
+		java.util.Set<Integer> inLine = new java.util.HashSet<>();
+		int lines = finishedLines(tiles, n, rows, inLine);
+		boolean compact = n >= COMPACT_FROM;
+		int gap = n >= 7 ? 2 : 3;
+		JPanel grid = tileGrid(tiles, n, rows, gap, inLine, compact, ui, uiActions);
+		ClanData.Tile picked = tiles.stream().filter(t -> t.getId() != null && t.getId().equals(ui.getTileId())).findFirst().orElse(null);
 		column.add(Box.createVerticalStrut(6));
 		long doneCount = tiles.stream().filter(ClanData.Tile::isComplete).count();
-		addLeft(column, PanelParts.plain(doneCount + " of " + tiles.size() + " tiles done", doneCount > 0 ? GOOD : QUIET));
+		JPanel head = PanelParts.spread(PanelParts.plain(doneCount + " of " + tiles.size() + " tiles done", doneCount > 0 ? GOOD : QUIET),
+			PanelParts.link("Pop out", uiActions::popOut));
+		head.setMaximumSize(new java.awt.Dimension(Integer.MAX_VALUE, head.getPreferredSize().height));
+		addLeft(column, head);
 		column.add(Box.createVerticalStrut(4));
 		addLeft(column, grid);
 		column.add(Box.createVerticalStrut(4));
@@ -1654,11 +1711,18 @@ final class ClanTabs
 			g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
 			g2.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 			int w = getWidth(), h = getHeight();
+			boolean named = !compact && w >= NAMED_FROM;
 			int pad = compact ? 2 : Math.max(3, w / 8);
-			int room = h - pad * 2 - (compact ? 0 : 3);
+			int room = h - pad * 2 - (compact ? 0 : 3) - (named ? 10 : 0);
 			if (picture != null)
 			{
 				double s = Math.min((w - pad * 2) / (double) picture.getWidth(), room / (double) picture.getHeight());
+				if (named)
+				{
+					s = PanelParts.pixelScale(s);
+					g2.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, s >= 1 ? java.awt.RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
+						: java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+				}
 				int iw = (int) (picture.getWidth() * s), ih = (int) (picture.getHeight() * s);
 				if (done)
 				{
@@ -1675,6 +1739,11 @@ final class ClanTabs
 				java.awt.FontMetrics fm = g2.getFontMetrics();
 				g2.setColor(done ? QUIET : TEXT);
 				g2.drawString(initials, (w - fm.stringWidth(initials)) / 2, pad + (room + fm.getAscent()) / 2 - 1);
+			}
+			if (named)
+			{
+				g2.setFont(FontManager.getRunescapeSmallFont());
+				PanelParts.shadowed(g2, PanelParts.cutTo(g2.getFontMetrics(), tile.getName(), w - 8), w / 2, h - 9, done ? QUIET : TEXT);
 			}
 			if (done)
 			{
@@ -1699,6 +1768,9 @@ final class ClanTabs
 			}
 			g2.dispose();
 		}
+
+		/** Tiles this big (the pop-out window's) have room for their name. */
+		private static final int NAMED_FROM = 62;
 
 		/** A finished tile's background. */
 		static final Color DONE_FILL = new Color(0x1F, 0x3B, 0x24);

@@ -1930,7 +1930,82 @@ class AsgardiansPanel extends PluginPanel
 
 	boolean battleShown()
 	{
-		return battleShown;
+		return battleShown || popOutOpen;
+	}
+
+	/** The board is open in its own window, so it should stay fresh. Read off the Swing thread. */
+	boolean popOutOpen()
+	{
+		return popOutOpen;
+	}
+
+	/** The board's own window, made the first time it's opened. */
+	private BoardWindow popOut;
+	private volatile boolean popOutOpen;
+	/** The square looked at in the window, and whose waters it's in. Apart from the side panel's own pick. */
+	private Integer popOutTeam;
+	private BattleData.Cell popOutSquare;
+
+	private void openPopOut()
+	{
+		if (popOut == null)
+		{
+			popOut = new BoardWindow(settings, () -> popOutOpen = false);
+		}
+		popOutOpen = true;
+		drawPopOut();
+		popOut.open();
+	}
+
+	/** The plugin is stopping. Swing thread. */
+	void closePopOut()
+	{
+		if (popOutOpen)
+		{
+			popOutOpen = false;
+			popOut.close();
+		}
+	}
+
+	/** Draws the same board as the Bingo page, if the window is open. */
+	private void drawPopOut()
+	{
+		if (!popOutOpen || lastInput == null)
+		{
+			return;
+		}
+		javax.swing.JComponent controls = PanelParts.spread(null, PanelParts.link(popOut.onTop() ? "Stays on top: on" : "Stays on top: off", () ->
+		{
+			popOut.toggleOnTop();
+			drawPopOut();
+		}));
+		ClanView.EventView view = shownBattle();
+		if (view != null)
+		{
+			popOut.show(windowTitle(view), BoardWindow.battle(battleInput(view), new BattleTabs.Ui(battleTab, battleSquare, battleAiming),
+				popOutTeam, popOutSquare, battleActions, (team, square) ->
+				{
+					boolean same = team.equals(popOutTeam) && square.equals(popOutSquare);
+					popOutTeam = same ? null : team;
+					popOutSquare = same ? null : square;
+					drawPopOut();
+				}, controls));
+			return;
+		}
+		view = lastInput.getNotConnected() != null ? null : ClanTabs.bingoEvent(lastInput.getView(), eventId);
+		popOut.show(windowTitle(view), ClanTabs.bigBoard(lastInput, ui(), uiActions, controls));
+	}
+
+	private static String windowTitle(ClanView.EventView view)
+	{
+		return view != null && view.getEvent().getName() != null ? view.getEvent().getName() : "Asgardians board";
+	}
+
+	private BattleTabs.Input battleInput(ClanView.EventView view)
+	{
+		boolean loaded = view.getEvent().getId() != null && view.getEvent().getId().equals(battleId);
+		return new BattleTabs.Input(view.getEvent(), loaded ? battle : null, loaded ? battleError : null,
+			java.time.Instant.now(), lastInput.getAddress(), battleFiring);
 	}
 
 	private ClanView.EventView shownBattle()
@@ -1946,11 +2021,10 @@ class AsgardiansPanel extends PluginPanel
 		{
 			return false;
 		}
-		boolean loaded = view.getEvent().getId() != null && view.getEvent().getId().equals(battleId);
-		BattleTabs.Input in = new BattleTabs.Input(view.getEvent(), loaded ? battle : null, loaded ? battleError : null,
-			java.time.Instant.now(), lastInput.getAddress(), battleFiring);
+		BattleTabs.Input in = battleInput(view);
 		keepingScroll(bingoTab, () -> ClanTabs.battle(bingoTab, view, lastInput, eventActions, uiActions, in,
 			new BattleTabs.Ui(battleTab, battleSquare, battleAiming), battleActions));
+		drawPopOut();
 		return true;
 	}
 
@@ -1988,6 +2062,12 @@ class AsgardiansPanel extends PluginPanel
 			drawBattle();
 			battleShooter.fire(event, shotId, square);
 		}
+
+		@Override
+		public void popOut()
+		{
+			openPopOut();
+		}
 	};
 
 	/** Redraws Events, Bingo, Leaderboard and News. */
@@ -1999,6 +2079,7 @@ class AsgardiansPanel extends PluginPanel
 		if (!drawBattle())
 		{
 			keepingScroll(bingoTab, () -> ClanTabs.bingo(bingoTab, input, eventActions, ui, uiActions));
+			drawPopOut();
 		}
 		keepingScroll(leadersTab, () -> ClanTabs.leaderboards(leadersTab, input, refreshClan, ui, uiActions, kcPick.clone(), xpSkill));
 		keepingScroll(newsTab, () -> ClanTabs.news(newsTab, input, refreshClan, new java.util.HashSet<>(openNews), id ->
@@ -2096,6 +2177,12 @@ class AsgardiansPanel extends PluginPanel
 		{
 			tileId = id;
 			redraw();
+		}
+
+		@Override
+		public void popOut()
+		{
+			openPopOut();
 		}
 
 		@Override

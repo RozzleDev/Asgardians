@@ -71,6 +71,11 @@ final class BattleTabs
 		void aim(Long shotId);
 
 		void fire(ClanData.Event event, long shotId, BattleData.Cell square);
+
+		/** Opens both boards in a window of their own. */
+		default void popOut()
+		{
+		}
 	}
 
 	static final String ENEMY = "enemy";
@@ -147,12 +152,12 @@ final class BattleTabs
 		return name.length() > 9 ? name.substring(0, 8) + "…" : name;
 	}
 
-	private static BattleData.Waiting aimed(BattleData.View view, Ui ui)
+	static BattleData.Waiting aimed(BattleData.View view, Ui ui)
 	{
 		return !view.isLive() ? null : view.toAim().stream().filter(w -> ui.getAiming() != null && w.getId() == ui.getAiming()).findFirst().orElse(null);
 	}
 
-	private static Card score(BattleData.View view, List<BattleData.Team> teams, Input in)
+	static Card score(BattleData.View view, List<BattleData.Team> teams, Input in)
 	{
 		Card card = new Card(null);
 		BattleData.Result result = view.getResult();
@@ -252,7 +257,7 @@ final class BattleTabs
 		}
 	}
 
-	private static Card aimCard(BattleData.View view, Ui ui, Input in, Actions actions)
+	static Card aimCard(BattleData.View view, Ui ui, Input in, Actions actions)
 	{
 		BattleData.Waiting aimed = aimed(view, ui);
 		Card card = new Card("Requires action").outlined(HIGHLIGHT, PanelParts.CARD_WARM);
@@ -312,7 +317,12 @@ final class BattleTabs
 			return;
 		}
 		column.add(Box.createVerticalStrut(6));
-		addLeft(column, PanelParts.cut(owner.getName() + "'s waters", BattleMessages.colour(owner, TEXT)));
+		JPanel head = new JPanel(new BorderLayout(6, 0));
+		head.setOpaque(false);
+		head.add(PanelParts.cut(owner.getName() + "'s waters", BattleMessages.colour(owner, TEXT)), BorderLayout.CENTER);
+		head.add(PanelParts.link("Pop out", actions::popOut), BorderLayout.EAST);
+		head.setMaximumSize(new Dimension(Integer.MAX_VALUE, head.getPreferredSize().height));
+		addLeft(column, head);
 		column.add(Box.createVerticalStrut(3));
 		addLeft(column, new BoardView(view, board, owner, ui.getSquare(), aiming, cell -> actions.square(cell.equals(ui.getSquare()) && !aiming ? null : cell)));
 		column.add(Box.createVerticalStrut(4));
@@ -324,7 +334,7 @@ final class BattleTabs
 		addLeft(column, squareCard(board, ui.getSquare(), in));
 	}
 
-	private static Card squareCard(BattleData.Board board, BattleData.Cell square, Input in)
+	static Card squareCard(BattleData.Board board, BattleData.Cell square, Input in)
 	{
 		BattleData.Tile tile = board.tile(square);
 		BattleData.Shot shot = board.shot(square);
@@ -475,6 +485,8 @@ final class BattleTabs
 	static class BoardView extends JComponent
 	{
 		private static final int EDGE = 12;
+		/** Squares this big have room for the tile's name. */
+		private static final int NAMED_FROM = 84;
 		private final BattleData.View view;
 		private final BattleData.Board board;
 		private final Color colour;
@@ -537,16 +549,31 @@ final class BattleTabs
 			addMouseMotionListener(mouse);
 		}
 
+		int shots()
+		{
+			return ClanView.orEmpty(board.getShots()).size();
+		}
+
 		private int cell(int width)
 		{
+			return cell(view, width);
+		}
+
+		private static int cell(BattleData.View view, int width)
+		{
 			return Math.max(1, (width - EDGE - 1) / Math.max(1, view.getColumns()));
+		}
+
+		static int heightFor(BattleData.View view, int width)
+		{
+			return EDGE + cell(view, width) * view.getRows() + 1;
 		}
 
 		@Override
 		public Dimension getPreferredSize()
 		{
 			int w = getParent() != null && getParent().getWidth() > 0 ? getParent().getWidth() : 220;
-			return new Dimension(w, EDGE + cell(w) * view.getRows() + 1);
+			return new Dimension(w, heightFor(view, w));
 		}
 
 		@Override
@@ -635,15 +662,22 @@ final class BattleTabs
 			BattleData.Ship ship = board.ship(cell);
 			boolean down = shot != null && shot.isHit() && (shot.isSunk() || (ship != null && ship.isSunk()));
 			BufferedImage item = pictures.get(cell);
+			BattleData.Tile tile = size >= NAMED_FROM ? board.tile(cell) : null;
+			int name = tile != null ? 14 : 0;
+			if (tile != null)
+			{
+				g.setFont(FontManager.getRunescapeSmallFont());
+				PanelParts.shadowed(g, PanelParts.cutTo(g.getFontMetrics(), tile.getName(), size - 6), x + size / 2, y + size - 4, shot != null ? QUIET : TEXT);
+			}
 			// A square this small has room for the item or the mark, so a hit one shows just the mark.
 			if (item != null && shot == null)
 			{
-				fit(g, item, x + 2, y + 2, size - 4);
+				fit(g, item, x + 2 + name / 2, y + 2, size - 4 - name);
 			}
 			if (shot != null)
 			{
 				BufferedImage mark = down ? BattleArt.SUNK : shot.isHit() ? BattleArt.HIT : BattleArt.MISS;
-				fit(g, mark, x + 1, y + 1, size - 2);
+				fit(g, mark, x + 1 + name / 2, y + 1, size - 2 - name);
 			}
 			if (aiming && shot != null)
 			{
@@ -667,7 +701,9 @@ final class BattleTabs
 
 		private static void fit(Graphics2D g, BufferedImage img, int x, int y, int room)
 		{
-			double s = Math.min(room / (double) img.getWidth(), room / (double) img.getHeight());
+			double s = PanelParts.pixelScale(Math.min(room / (double) img.getWidth(), room / (double) img.getHeight()));
+			g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, s >= 1 ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
+				: RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 			int w = (int) Math.round(img.getWidth() * s);
 			int h = (int) Math.round(img.getHeight() * s);
 			g.drawImage(img, x + (room - w) / 2, y + (room - h) / 2, w, h, null);

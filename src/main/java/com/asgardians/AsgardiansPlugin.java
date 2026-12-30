@@ -56,6 +56,7 @@ import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.config.RuneLiteConfig;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.ServerNpcLoot;
@@ -180,6 +181,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Events and News: how often to reload, faster while a board you're on is live. */
 	private static final long CLAN_REFRESH_MILLIS = 5 * 60_000;
 	private static final long BOARD_REFRESH_MILLIS = 2 * 60_000;
+	/** While the board is open in its own window. A little under a minute, as the check runs every 30 seconds. */
+	private static final long BOARD_WATCHED_MILLIS = 55_000;
 	private static final java.time.Duration REMINDER_WINDOW = java.time.Duration.ofMinutes(15);
 	/** How long after sending a watched item to reload the boards, giving the website time to match it. */
 	private static final long WATCHED_REFRESH_SECONDS = 20;
@@ -237,6 +240,9 @@ public class AsgardiansPlugin extends Plugin
 	private ClanFetcher clanFetcher;
 	private CodewordOverlay codewordOverlay;
 	private GroupAlertOverlay groupAlertOverlay;
+	@Inject
+	private RuneLiteConfig runeLiteConfig;
+
 	private BattleOverlay battleOverlay;
 	private volatile ClanView clanView = ClanView.empty();
 	private volatile long lastClanFetch;
@@ -419,7 +425,8 @@ public class AsgardiansPlugin extends Plugin
 		overlayManager.add(readyCheckOverlay);
 		groupAlertOverlay = new GroupAlertOverlay(this, () -> config.groupOverlay(), System::currentTimeMillis);
 		overlayManager.add(groupAlertOverlay);
-		battleOverlay = new BattleOverlay(this, () -> config.battlePopups(), System::currentTimeMillis);
+		battleOverlay = new BattleOverlay(this, () -> config.battlePopups() && !battleHidden(),
+			() -> BattleOverlay.background(runeLiteConfig.overlayBackgroundColor(), config.battleTransparency()), System::currentTimeMillis);
 		overlayManager.add(battleOverlay);
 
 		panel = new AsgardiansPanel(new AsgardiansPanel.Settings()
@@ -707,6 +714,11 @@ public class AsgardiansPlugin extends Plugin
 			clientToolbar.removeNavigation(navButton);
 		}
 		navButton = null;
+		if (panel != null)
+		{
+			// Its board window would otherwise be left behind.
+			SwingUtilities.invokeLater(panel::closePopOut);
+		}
 		panel = null;
 		PanelParts.setItemIcons(null);
 		PanelParts.setEventIcons(null);
@@ -1026,12 +1038,12 @@ public class AsgardiansPlugin extends Plugin
 	private void clanTick()
 	{
 		long now = System.currentTimeMillis();
-		long interval = hasLiveBoard() ? BOARD_REFRESH_MILLIS : CLAN_REFRESH_MILLIS;
+		AsgardiansPanel shown = panel;
+		long interval = !hasLiveBoard() ? CLAN_REFRESH_MILLIS : shown != null && shown.popOutOpen() ? BOARD_WATCHED_MILLIS : BOARD_REFRESH_MILLIS;
 		if (now - lastClanFetch >= interval)
 		{
 			refreshClan(true);
 		}
-		AsgardiansPanel shown = panel;
 		// Every few minutes even while closed, so the Home tiles for Drops and PBs have something to show.
 		if (now - lastStatsFetch >= (shown != null && shown.statsShown() ? STATS_SHOWN_MILLIS : STATS_IDLE_MILLIS))
 		{
@@ -3089,7 +3101,21 @@ public class AsgardiansPlugin extends Plugin
 		});
 	}
 
-	/** Chat lines, popups, the ding and the fireworks for new shots. Client thread. */
+	/** Whether the member is somewhere risky and wants no Battleships popups there. Client thread. */
+	private boolean battleHidden()
+	{
+		Player local = client.getLocalPlayer();
+		if (!config.battleHideRisky() || local == null)
+		{
+			return false;
+		}
+		return client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON) == 1
+			|| client.getVarbitValue(VarbitID.TOB_CLIENT_PARTYSTATUS) >= 2
+			|| local.getLocalLocation() != null
+			&& RiskyAreas.contains(WorldPoint.fromLocalInstance(client, local.getLocalLocation()).getRegionID());
+	}
+
+	/** Chat lines, popups, the ding and the fireworks for new shots, for members on one of the teams only. Client thread. */
 	private void tellBattle(BattleData.View view, List<BattleData.FeedShot> shots, String before)
 	{
 		if (view.getMe() == null)
@@ -3106,6 +3132,7 @@ public class AsgardiansPlugin extends Plugin
 				told.add(shot);
 			}
 		}
+		boolean hidden = battleHidden();
 		boolean hit = false;
 		boolean mine = false;
 		boolean sunk = false;
@@ -3116,7 +3143,7 @@ public class AsgardiansPlugin extends Plugin
 			{
 				chat(BattleMessages.line(shot, team, me, left));
 			}
-			if (battleOverlay != null && config.battlePopups())
+			if (battleOverlay != null && config.battlePopups() && !hidden)
 			{
 				battleOverlay.add(BattleMessages.popup(shot, team, me, left));
 			}
@@ -3131,7 +3158,7 @@ public class AsgardiansPlugin extends Plugin
 		{
 			playSound(TILE_SOUND, config.tileVolume());
 		}
-		if (sunk)
+		if (sunk && !hidden)
 		{
 			fireworks();
 		}

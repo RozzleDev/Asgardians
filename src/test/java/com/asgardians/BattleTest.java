@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import com.google.gson.Gson;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -15,6 +16,7 @@ import java.awt.image.BufferedImage;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import javax.swing.JButton;
@@ -116,7 +118,7 @@ public class BattleTest
 	public void popupsPlayOneAtATimeAndBusySpellsSkipMisses()
 	{
 		AtomicLong clock = new AtomicLong(1000);
-		BattleOverlay overlay = new BattleOverlay(null, () -> true, clock::get);
+		BattleOverlay overlay = new BattleOverlay(null, () -> true, () -> Color.BLACK, clock::get);
 		assertNull(overlay.playing());
 		BattleMessages.Popup miss = BattleMessages.popup(shot(1, 1, false, false, null), 1, "Clo", 2);
 		BattleMessages.Popup hit = BattleMessages.popup(shot(2, 1, true, false, null), 1, "Clo", 2);
@@ -143,19 +145,49 @@ public class BattleTest
 	}
 
 	@Test
+	public void popupsWaitingWhenHiddenAreNeverReplayed()
+	{
+		AtomicBoolean shown = new AtomicBoolean(false);
+		BattleOverlay overlay = new BattleOverlay(null, shown::get, () -> Color.BLACK, () -> 0);
+		overlay.add(BattleMessages.popup(shot(1, 1, true, false, null), 1, "Clo", 3));
+		assertNull(overlay.render(null));
+		shown.set(true);
+		assertNull("leaving the raid doesn't play what was fired inside", overlay.playing());
+	}
+
+	@Test
+	public void raidsTheInfernoAndTheColosseumAreRiskyButTheirLobbiesArent()
+	{
+		for (int inside : new int[]{13136, 12613, 14164, 15184, 9043, 7216})
+		{
+			assertTrue("" + inside, RiskyAreas.contains(inside));
+		}
+		// Mount Quidamortem, Ver Sinhaza, the Tombs lobby, Mor Ul Rek, the Colosseum lobby and the Grand Exchange.
+		for (int outside : new int[]{4919, 14642, 13454, 9808, 7316, 12598, -1})
+		{
+			assertFalse("" + outside, RiskyAreas.contains(outside));
+		}
+	}
+
+	@Test
 	public void everyPopupDrawsAtEveryMoment()
 	{
 		Graphics2D g = new BufferedImage(300, 300, BufferedImage.TYPE_INT_ARGB).createGraphics();
+		Color solid = BattleOverlay.background(new Color(70, 61, 50, 156), 0);
+		Color clear = BattleOverlay.background(new Color(70, 61, 50, 156), 100);
+		assertEquals(new Color(70, 61, 50), solid);
+		assertEquals(0, clear.getAlpha());
 		for (boolean mine : new boolean[]{true, false})
 		{
 			for (BattleData.FeedShot s : List.of(shot(1, mine ? 1 : 2, false, false, null), shot(1, mine ? 1 : 2, true, false, null),
 				shot(1, mine ? 1 : 2, true, true, "Skiff")))
 			{
 				BattleMessages.Popup popup = BattleMessages.popup(s, 1, "Clo", 3);
-				Dimension size = BattleOverlay.paint(g, popup, 0);
+				Dimension size = BattleOverlay.paint(g, popup, 0, solid);
+				assertTrue("about collection log size: " + size, size.width <= 240 && size.height <= 80);
 				for (long t = 0; t <= BattleOverlay.duration(popup.getKind()); t += 50)
 				{
-					assertEquals("it never changes size while playing", size, BattleOverlay.paint(g, popup, t));
+					assertEquals("it never changes size while playing", size, BattleOverlay.paint(g, popup, t, t % 100 == 0 ? solid : clear));
 				}
 			}
 		}
@@ -262,6 +294,85 @@ public class BattleTest
 		String ours = text(draw(view("live", String.format(ME, "")), BattleTabs.OURS, new BattleData.Cell(1, 2), null, new Picked()));
 		assertTrue(ours, ours.contains("Team Yggdrasil's waters"));
 		assertTrue(ours, ours.contains("Skiff is here"));
+	}
+
+	private static JPanel window(BattleData.View view, Integer team, BattleData.Cell square, Long aiming, BattleData.Cell aimedAt, Picked actions)
+	{
+		JPanel page = BoardWindow.battle(new BattleTabs.Input(event("b", "live", "t1"), view, null, NOW, "https://asgardiansclan.com", null),
+			new BattleTabs.Ui(null, aimedAt, aiming), team, square, actions, (t, c) -> actions.done.add("look " + t + " " + c.square()), new JLabel("controls"));
+		page.setSize(1100, 560);
+		layout(page);
+		return page;
+	}
+
+	private static void layout(Container c)
+	{
+		c.doLayout();
+		for (Component child : c.getComponents())
+		{
+			if (child instanceof Container)
+			{
+				layout((Container) child);
+			}
+		}
+	}
+
+	private static List<Component> boards(Container c)
+	{
+		return all(c).stream().filter(x -> x instanceof BattleTabs.BoardView).collect(Collectors.toList());
+	}
+
+	/** Presses the board at a 4 by 4 square. */
+	private static void press(Component board, int row, int col)
+	{
+		int cell = (board.getWidth() - 13) / 4;
+		board.dispatchEvent(new MouseEvent(board, MouseEvent.MOUSE_PRESSED, 0, 0, 12 + col * cell + cell / 2, 12 + row * cell + cell / 2, 1, false));
+	}
+
+	@Test
+	public void theWindowShowsBothBoardsLargeWithTheEnemysFirst()
+	{
+		Picked actions = new Picked();
+		JPanel page = window(view("live", String.format(ME, "")), 1, new BattleData.Cell(1, 2), null, null, actions);
+		String shown = text(page);
+		assertTrue(shown, shown.indexOf("Team Bifrost's waters") < shown.indexOf("Team Yggdrasil's waters"));
+		assertTrue(shown, shown.contains("Skiff is here"));
+		List<Component> boards = boards(page);
+		assertEquals(2, boards.size());
+		assertTrue("" + boards.get(0).getSize(), boards.get(0).getWidth() > 380 && boards.get(0).getHeight() <= 560);
+		press(boards.get(0), 2, 3);
+		press(boards.get(1), 0, 0);
+		assertEquals(List.of("look 2 D3", "look 1 A1"), actions.done);
+		// Squares this big carry the tile's name.
+		page.printAll(new BufferedImage(1100, 560, BufferedImage.TYPE_INT_RGB).createGraphics());
+	}
+
+	@Test
+	public void aimingInTheWindowPicksOnlyEnemySquares()
+	{
+		Picked actions = new Picked();
+		JPanel page = window(view("live", String.format(ME, WAITING)), 1, new BattleData.Cell(1, 2), 9L, new BattleData.Cell(2, 2), actions);
+		press(boards(page).get(1), 0, 0);
+		press(boards(page).get(0), 2, 3);
+		button(page, "Fire at C3").doClick();
+		assertEquals(List.of("square D3", "fire 9 C3"), actions.done);
+	}
+
+	@Test
+	public void theWindowKeepsTheSecretsThePanelDoes()
+	{
+		String placing = text(window(view("placing", null), null, null, null, null, new Picked()));
+		assertFalse(placing, placing.contains("Click a square"));
+		assertTrue(text(window(null, null, null, null, null, new Picked())).contains("Loading the battle"));
+	}
+
+	@Test
+	public void aSavedWindowPlaceIsReadBackOrIgnored()
+	{
+		assertEquals(new java.awt.Rectangle(-1200, 40, 900, 600), BoardWindow.bounds("-1200,40,900,600"));
+		assertNull(BoardWindow.bounds(null));
+		assertNull(BoardWindow.bounds("1,2,3"));
+		assertNull(BoardWindow.bounds("a,b,c,d"));
 	}
 
 	@Test

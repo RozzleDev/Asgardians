@@ -255,14 +255,40 @@ public interface AsgardiansConfig extends Config
 
 	@ConfigItem(
 		keyName = "battlePopups",
-		name = "Battleships on screen",
-		description = "Act out each shot on screen while your team is in a Battleships event: hits, misses and sunk ships, both ways. The ding and fireworks settings below also cover your team's hits.",
+		name = "Battleships popups",
+		description = "Act out each shot on screen while your team is in a Battleships event: hits, misses and sunk ships, both ways. Only players in the event see them. The ding and fireworks settings below also cover your team's hits.",
 		section = eventsSection,
 		position = 1
 	)
 	default boolean battlePopups()
 	{
 		return true;
+	}
+
+	@ConfigItem(
+		keyName = "battleHideRisky",
+		name = "Hide Battleships in raids",
+		description = "No Battleships popups or fireworks inside the Chambers of Xeric, Theatre of Blood, Tombs of Amascut, the Inferno or the Fortis Colosseum. Shots are still told in chat, and popups you miss aren't replayed.",
+		section = eventsSection,
+		position = 1
+	)
+	default boolean battleHideRisky()
+	{
+		return true;
+	}
+
+	@Range(min = 0, max = 100)
+	@Units(Units.PERCENT)
+	@ConfigItem(
+		keyName = "battleTransparency",
+		name = "Battleships transparency",
+		description = "How see-through the background of the Battleships popups is. 0% is solid; 100% leaves only the ships and words. The colour is RuneLite's own overlay background colour.",
+		section = eventsSection,
+		position = 1
+	)
+	default int battleTransparency()
+	{
+		return 40;
 	}
 
 	@ConfigItem(
