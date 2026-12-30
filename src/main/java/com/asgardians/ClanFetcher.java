@@ -52,7 +52,7 @@ class ClanFetcher
 			List<ClanData.Event> list = new ArrayList<>();
 			for (ClanData.Event event : ClanView.orEmpty(events.getBody().getEvents()))
 			{
-				if (event.getId() != null && (event.isLive() || event.isUpcoming()))
+				if (event.getId() != null && (event.isLive() || event.isUpcoming() || event.isRecentBattle(Instant.now())))
 				{
 					list.add(event);
 				}

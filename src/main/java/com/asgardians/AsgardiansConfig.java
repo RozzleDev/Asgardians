@@ -254,6 +254,30 @@ public interface AsgardiansConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "battlePopups",
+		name = "Battleships on screen",
+		description = "Act out each shot on screen while your team is in a Battleships event: hits, misses and sunk ships, both ways. The ding and fireworks settings below also cover your team's hits.",
+		section = eventsSection,
+		position = 1
+	)
+	default boolean battlePopups()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "battleMisses",
+		name = "Show Battleships misses",
+		description = "Include misses in the Battleships popups and chat messages. Off shows hits and sunk ships only.",
+		section = eventsSection,
+		position = 1
+	)
+	default boolean battleMisses()
+	{
+		return true;
+	}
+
+	@ConfigItem(
 		keyName = "tileSound",
 		name = "Ding when my team completes a tile",
 		description = "Play the boss unique-drop ding when your team completes a bingo tile. Other teams' tiles don't ding.",

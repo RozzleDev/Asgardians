@@ -927,6 +927,21 @@ class AsgardiansPanel extends PluginPanel
 		}
 	}
 
+	/** "Ends in 2d 4h", "Starts in 3h" or "Finished". */
+	private String battleLine(ClanData.Event event)
+	{
+		boolean loaded = event.getId() != null && event.getId().equals(battleId) && battle != null;
+		if (event.isUpcoming())
+		{
+			return event.start() != null ? "Starts in " + ClanView.countdown(java.time.Instant.now(), event.start()) : "Coming up";
+		}
+		if (!event.isLive() || (loaded && battle.isOver()))
+		{
+			return "Finished";
+		}
+		return event.end() != null ? "Ends in " + ClanView.countdown(java.time.Instant.now(), event.end()) : "Battle on";
+	}
+
 	private void updateHeader()
 	{
 		if (page.equals(HOME))
@@ -943,6 +958,14 @@ class AsgardiansPanel extends PluginPanel
 				sub = tiles.get(EVENTS).line();
 				break;
 			case BINGO:
+				ClanView.EventView battleEvent = shownBattle();
+				if (battleEvent != null)
+				{
+					ClanData.Event b = battleEvent.getEvent();
+					title = b.getName() != null ? b.getName() : "Battleships";
+					sub = battleLine(b);
+					break;
+				}
 				ClanView.EventView ev = lastInput != null ? ClanTabs.bingoEvent(lastInput.getView(), eventId) : null;
 				title = ev != null && ev.getEvent().getName() != null ? ev.getEvent().getName() : "Bingo";
 				sub = ev != null && ev.getEvent().end() != null && lastInput != null
@@ -1127,7 +1150,12 @@ class AsgardiansPanel extends PluginPanel
 				: ClanTabs.periodLabel(period), QUIET);
 			tiles.get(NEWS).setLine(unread > 0 ? unread + " new" : "Up to date", unread > 0 ? HIGHLIGHT : QUIET);
 			ClanView.EventView bingo = ClanTabs.bingoEvent(lastInput.getView(), eventId);
-			if (bingo != null)
+			ClanView.EventView battleEvent = shownBattle();
+			if (battleEvent != null)
+			{
+				tiles.get(BINGO).setLine("Battleships · " + battleLine(battleEvent.getEvent()), HIGHLIGHT);
+			}
+			else if (bingo != null)
 			{
 				ClanData.Team team = bingo.getTeam();
 				Integer place = null;
@@ -1672,6 +1700,7 @@ class AsgardiansPanel extends PluginPanel
 		partyShown = panelOpen && PARTY.equals(page);
 		statsShown = panelOpen && (DROPS.equals(page) || PBS.equals(page));
 		membersShown = panelOpen && (MEMBERS.equals(page) || MEMBER.equals(page));
+		battleShown = panelOpen && BINGO.equals(page) && shownBattle() != null;
 	}
 
 	/** Redraws the Profile page's own sections. */
@@ -1850,13 +1879,127 @@ class AsgardiansPanel extends PluginPanel
 		});
 	}
 
+	private BattleData.View battle;
+	private String battleId;
+	private String battleError;
+	private String battleTab;
+	private BattleData.Cell battleSquare;
+	private Long battleAiming;
+	private Long battleFiring;
+	private BattleShooter battleShooter = (event, shotId, square) -> { };
+
+	/** Sends the square picked for a repeat drop. Called on the Swing thread. */
+	interface BattleShooter
+	{
+		void fire(ClanData.Event event, long shotId, BattleData.Cell square);
+	}
+
+	void setBattleShooter(BattleShooter shooter)
+	{
+		battleShooter = shooter;
+	}
+
+	/** The Battleships event as last loaded; {@code view} null keeps what was there and shows the error. */
+	void updateBattle(String id, BattleData.View view, String error)
+	{
+		if (view != null || !java.util.Objects.equals(id, battleId))
+		{
+			battle = view;
+		}
+		battleId = id;
+		battleError = error;
+		drawBattle();
+		updateTiles();
+		updateHeader();
+	}
+
+	/** The square was sent, or refused: either way the member can pick again. */
+	void battleFired(boolean ok)
+	{
+		battleFiring = null;
+		if (ok)
+		{
+			battleAiming = null;
+			battleSquare = null;
+		}
+		drawBattle();
+	}
+
+	/** The Battleships page is on screen, so it should stay fresh. Read off the Swing thread. */
+	private volatile boolean battleShown;
+
+	boolean battleShown()
+	{
+		return battleShown;
+	}
+
+	private ClanView.EventView shownBattle()
+	{
+		return lastInput == null || lastInput.getNotConnected() != null ? null : ClanTabs.battleEvent(lastInput.getView(), eventId);
+	}
+
+	/** Draws the Battleships page when that's what the Bingo page should show; false when it isn't. */
+	private boolean drawBattle()
+	{
+		ClanView.EventView view = shownBattle();
+		if (view == null)
+		{
+			return false;
+		}
+		boolean loaded = view.getEvent().getId() != null && view.getEvent().getId().equals(battleId);
+		BattleTabs.Input in = new BattleTabs.Input(view.getEvent(), loaded ? battle : null, loaded ? battleError : null,
+			java.time.Instant.now(), lastInput.getAddress(), battleFiring);
+		keepingScroll(bingoTab, () -> ClanTabs.battle(bingoTab, view, lastInput, eventActions, uiActions, in,
+			new BattleTabs.Ui(battleTab, battleSquare, battleAiming), battleActions));
+		return true;
+	}
+
+	private final BattleTabs.Actions battleActions = new BattleTabs.Actions()
+	{
+		@Override
+		public void tab(String tab)
+		{
+			battleTab = tab;
+			battleSquare = null;
+			battleAiming = null;
+			drawBattle();
+		}
+
+		@Override
+		public void square(BattleData.Cell square)
+		{
+			battleSquare = square;
+			drawBattle();
+		}
+
+		@Override
+		public void aim(Long shotId)
+		{
+			battleAiming = shotId;
+			battleSquare = null;
+			battleTab = BattleTabs.ENEMY;
+			drawBattle();
+		}
+
+		@Override
+		public void fire(ClanData.Event event, long shotId, BattleData.Cell square)
+		{
+			battleFiring = shotId;
+			drawBattle();
+			battleShooter.fire(event, shotId, square);
+		}
+	};
+
 	/** Redraws Events, Bingo, Leaderboard and News. */
 	void updateClan(ClanTabs.Input input)
 	{
 		lastInput = input;
 		ClanTabs.Ui ui = ui();
 		keepingScroll(eventsTab, () -> ClanTabs.events(eventsTab, input, refreshClan, eventActions, ui, uiActions));
-		keepingScroll(bingoTab, () -> ClanTabs.bingo(bingoTab, input, eventActions, ui, uiActions));
+		if (!drawBattle())
+		{
+			keepingScroll(bingoTab, () -> ClanTabs.bingo(bingoTab, input, eventActions, ui, uiActions));
+		}
 		keepingScroll(leadersTab, () -> ClanTabs.leaderboards(leadersTab, input, refreshClan, ui, uiActions, kcPick.clone(), xpSkill));
 		keepingScroll(newsTab, () -> ClanTabs.news(newsTab, input, refreshClan, new java.util.HashSet<>(openNews), id ->
 		{

@@ -766,9 +766,9 @@ final class ClanTabs
 
 		JPanel buttons = new JPanel(new java.awt.GridLayout(1, 0, 6, 0));
 		buttons.setOpaque(false);
-		if (isBoard(view))
+		if (isBoard(view) || event.isBattleships())
 		{
-			buttons.add(PanelParts.button("Open board", true, () -> uiActions.open(event.getId())));
+			buttons.add(PanelParts.button(event.isBattleships() ? "Open battle" : "Open board", true, () -> uiActions.open(event.getId())));
 		}
 		if (womLink(event.getWomUrl()))
 		{
@@ -927,6 +927,59 @@ final class ClanTabs
 	}
 
 	/**
+	 * The Battleships event the Bingo page should show instead of a bingo board: when it's the picked one, the member's
+	 * own running one with nothing picked, or when no bingo is running. Null when there isn't one.
+	 */
+	static ClanView.EventView battleEvent(ClanView view, String picked)
+	{
+		ClanView.EventView battle = view.battle();
+		if (battle == null || (battle.getEvent().getId() != null && battle.getEvent().getId().equals(picked)))
+		{
+			return battle;
+		}
+		if (battle.getEvent().isLive() && battle.getEvent().getTeamId() != null
+			&& view.current().stream().noneMatch(v -> v.getEvent().getId() != null && v.getEvent().getId().equals(picked)))
+		{
+			return battle;
+		}
+		ClanView.EventView shown = bingoEvent(view, picked);
+		return shown == null || shown == battle ? battle : null;
+	}
+
+	/** With several events running, a drop-down to switch between them. */
+	static void eventPicker(JPanel column, ClanView.EventView view, Input in, UiActions uiActions)
+	{
+		List<ClanView.EventView> current = new ArrayList<>(in.getView().current());
+		if (!current.contains(view))
+		{
+			current.add(view);
+		}
+		if (current.size() > 1)
+		{
+			List<String> names = new ArrayList<>();
+			for (ClanView.EventView v : current)
+			{
+				names.add(v.getEvent().getName() != null ? v.getEvent().getName() : "Event");
+			}
+			addCard(column, PanelParts.dropdowns(PanelParts.dropdown(names, current.indexOf(view),
+				i -> uiActions.open(current.get(i).getEvent().getId())), null));
+		}
+	}
+
+	/** The Battleships page, in place of the bingo board. */
+	static void battle(JPanel column, ClanView.EventView view, Input in, Actions actions, UiActions uiActions, BattleTabs.Input battle,
+		BattleTabs.Ui ui, BattleTabs.Actions battleActions)
+	{
+		column.removeAll();
+		eventPicker(column, view, in, uiActions);
+		if (!view.choices().isEmpty())
+		{
+			addCard(column, requiresAction(view.getEvent(), view.choices(), in, actions));
+		}
+		BattleTabs.draw(column, battle, ui, battleActions);
+	}
+
+	/**
 	 * The Bingo page. A running event shows the member's team, then tabs: Board (tiles with item pictures and progress),
 	 * List (each task as a card), Scores (every team) and Team (who's online). Between events it shows what's next.
 	 */
@@ -946,17 +999,7 @@ final class ClanTabs
 			noBingo(column, in, actions, uiActions);
 			return;
 		}
-		List<ClanView.EventView> current = in.getView().current();
-		if (current.size() > 1)
-		{
-			List<String> names = new ArrayList<>();
-			for (ClanView.EventView v : current)
-			{
-				names.add(v.getEvent().getName() != null ? v.getEvent().getName() : "Event");
-			}
-			addCard(column, PanelParts.dropdowns(PanelParts.dropdown(names, current.indexOf(view),
-				i -> uiActions.open(current.get(i).getEvent().getId())), null));
-		}
+		eventPicker(column, view, in, uiActions);
 		ClanData.Event event = view.getEvent();
 		List<ClanData.Team> teams = view.teams();
 		ClanData.Team open = teams.isEmpty() ? null : openTeam(teams, ui.getTeams().get(event.getId()), ownTeam(view));
