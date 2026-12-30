@@ -64,7 +64,7 @@ final class StatsTabs
 	 */
 	static String hiscoreName(String boss, java.util.Collection<String> names)
 	{
-		String key = bossKey(boss);
+		String key = BossGroups.squash(boss);
 		if (key.isEmpty())
 		{
 			return null;
@@ -73,7 +73,7 @@ final class StatsTabs
 		int bestLength = 0;
 		for (String name : names)
 		{
-			String k = bossKey(name);
+			String k = BossGroups.squash(name);
 			if (k.isEmpty())
 			{
 				continue;
@@ -89,18 +89,6 @@ final class StatsTabs
 			}
 		}
 		return best;
-	}
-
-	private static String bossKey(String name)
-	{
-		if (name == null)
-		{
-			return "";
-		}
-		String k = name.toLowerCase(Locale.UK).trim();
-		// "The Gauntlet" and "gauntlet", but not "Theatre of Blood".
-		k = k.startsWith("the ") ? k.substring(4) : k;
-		return k.replaceAll("[^a-z0-9]", "");
 	}
 
 	@Value
@@ -224,7 +212,7 @@ final class StatsTabs
 	private static String pbKey(ClanData.StatEntry e)
 	{
 		String rsn = e.getRsn() != null ? e.getRsn().toLowerCase(Locale.UK).replace(' ', ' ').trim() : "";
-		return rsn + "|" + bossKey(e.getBoss()) + "|" + (e.getTeamSize() != null ? e.getTeamSize() : "");
+		return rsn + "|" + BossGroups.squash(e.getBoss()) + "|" + (e.getTeamSize() != null ? e.getTeamSize() : "");
 	}
 
 	/** A PB's time, or the worst possible when it has none. */

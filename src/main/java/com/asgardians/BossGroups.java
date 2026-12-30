@@ -82,6 +82,7 @@ final class BossGroups
 			return "";
 		}
 		String k = name.toLowerCase(Locale.UK).trim();
+		// "The Gauntlet" and "gauntlet", but not "Theatre of Blood".
 		k = k.startsWith("the ") ? k.substring(4) : k;
 		return k.replaceAll("[^a-z0-9]", "");
 	}

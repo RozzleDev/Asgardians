@@ -339,21 +339,6 @@ class ClanView
 	/** The groups the Events tab shows, in order. */
 	static final List<String> GROUPS = List.of("bingo", "botw", "sotw", "other");
 
-	static String groupLabel(String group)
-	{
-		switch (group)
-		{
-			case "bingo":
-				return "Bingo events";
-			case "botw":
-				return "Boss of the Week";
-			case "sotw":
-				return "Skill of the Week";
-			default:
-				return "Other events";
-		}
-	}
-
 	/** Which group an event belongs to. R2R, Twisted Rainbow and Tug of Zaros run as bingo events. */
 	static String group(ClanData.Event event)
 	{
@@ -472,21 +457,7 @@ class ClanView
 		{
 			return List.of();
 		}
-		Map<String, ClanData.Tile> before = new HashMap<>();
-		for (EventView view : previous.getEvents())
-		{
-			for (ClanData.Team t : view.boardTeams())
-			{
-				ClanData.Board board = view.boardOf(t.getId());
-				if (board != null && board.getTiles() != null)
-				{
-					for (ClanData.Tile tile : board.getTiles())
-					{
-						before.put(tileKey(view.getEvent().getId(), t.getId(), tile.getId()), tile);
-					}
-				}
-			}
-		}
+		Map<String, ClanData.Tile> before = previous.tilesByKey();
 		List<String> out = new ArrayList<>();
 		for (EventView view : events)
 		{
@@ -518,6 +489,24 @@ class ClanView
 		return out;
 	}
 
+	/** Every tile on every board, by {@link #tileKey}. */
+	private Map<String, ClanData.Tile> tilesByKey()
+	{
+		Map<String, ClanData.Tile> out = new HashMap<>();
+		for (EventView view : events)
+		{
+			for (ClanData.Team t : view.boardTeams())
+			{
+				ClanData.Board board = view.boardOf(t.getId());
+				for (ClanData.Tile tile : board != null && board.getTiles() != null ? board.getTiles() : List.<ClanData.Tile>of())
+				{
+					out.put(tileKey(view.getEvent().getId(), t.getId(), tile.getId()), tile);
+				}
+			}
+		}
+		return out;
+	}
+
 	/** A tile completed since the last load: whether it was the member's own team, and whether the member sent the last item. */
 	@lombok.Value
 	static class Completed
@@ -534,18 +523,7 @@ class ClanView
 		{
 			return out;
 		}
-		Map<String, ClanData.Tile> before = new HashMap<>();
-		for (EventView view : previous.getEvents())
-		{
-			for (ClanData.Team t : view.boardTeams())
-			{
-				ClanData.Board board = view.boardOf(t.getId());
-				for (ClanData.Tile tile : board != null && board.getTiles() != null ? board.getTiles() : List.<ClanData.Tile>of())
-				{
-					before.put(tileKey(view.getEvent().getId(), t.getId(), tile.getId()), tile);
-				}
-			}
-		}
+		Map<String, ClanData.Tile> before = previous.tilesByKey();
 		for (EventView view : events)
 		{
 			if (!view.getEvent().isIn() || view.getEvent().isBattleships())
@@ -822,28 +800,6 @@ class ClanView
 		}
 		return mins + "m";
 	}
-
-	static String typeLabel(String type)
-	{
-		if (type == null)
-		{
-			return "Event";
-		}
-		switch (type)
-		{
-			case "botw":
-				return "Boss of the week";
-			case "sotw":
-				return "Skill of the week";
-			case "bingo":
-				return "Bingo";
-			case "competition":
-				return "Competition";
-			default:
-				return "Event";
-		}
-	}
-
 
 	/** RSNs from the website without empty entries, so a stray null or blank name can't break the panel. */
 	static List<String> names(List<String> names)

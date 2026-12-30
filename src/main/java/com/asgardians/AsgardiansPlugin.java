@@ -258,10 +258,6 @@ public class AsgardiansPlugin extends Plugin
 	private boolean badgesReserved;
 	/** Players in the live event, by {@link TeamBadges#key}, to their team's badge. */
 	private volatile Map<String, TeamBadges.Badge> badgePlayers = Map.of();
-	/** Santa Claws: the chat icon reserved for the Santa hat, whether it's painted yet, and who gets it (by {@link TeamBadges#key}). */
-	private int santaHatIcon = -1;
-	private volatile boolean santaHatPainted;
-	private volatile Set<String> santaHats = Set.of();
 	/** Set until the first load after logging in, which lists any unread announcements in chat. */
 	private volatile boolean loginNewsPending = true;
 	private final AtomicBoolean fetchingClan = new AtomicBoolean();
@@ -416,10 +412,9 @@ public class AsgardiansPlugin extends Plugin
 			{
 				badgeIcons[i] = chatIconManager.registerChatIcon(new BufferedImage(13, 13, BufferedImage.TYPE_INT_ARGB));
 			}
-			santaHatIcon = chatIconManager.registerChatIcon(new BufferedImage(13, 13, BufferedImage.TYPE_INT_ARGB));
 			badgesReserved = true;
 		}
-		codewordOverlay = new CodewordOverlay(this, config, () -> clanView, this::santaCodeword);
+		codewordOverlay = new CodewordOverlay(this, config, () -> clanView);
 		overlayManager.add(codewordOverlay);
 		wsClient.registerMessage(AsgReadyCheck.class);
 		wsClient.registerMessage(AsgReadyAnswer.class);
@@ -600,22 +595,6 @@ public class AsgardiansPlugin extends Plugin
 			}
 		});
 		panel.setBattleShooter((event, shotId, square) -> executor.execute(() -> fireAt(event, shotId, square)));
-		panel.setSantaActions(() -> executor.execute(this::fetchSanta), id -> executor.execute(() -> santaDefend(id)),
-			id -> executor.execute(() -> santaSkip(id)), (id, option) -> executor.execute(() -> santaVote(id, option)));
-		panel.setSantaImages(new SantaPictures.Images()
-		{
-			@Override
-			public void picture(String path, java.util.function.Consumer<java.awt.image.BufferedImage> done)
-			{
-				santaPicture(path, done);
-			}
-
-			@Override
-			public void item(SantaData.Drop drop, java.util.function.Consumer<java.awt.image.BufferedImage> done)
-			{
-				// In game every drop has its own item icon (PanelParts.itemNamed), so this isn't needed.
-			}
-		});
 		panel.setStaffActions(rsn -> executor.execute(() -> staffNotes(rsn, null, null)), new StaffTabs.Actions()
 		{
 			@Override
@@ -759,12 +738,8 @@ public class AsgardiansPlugin extends Plugin
 			xpSentTick = -1;
 			xpSentTotal = -1;
 			lastXp.clear();
-			santaXp.clear();
+			skillXp.clear();
 			seenKills.clear();
-			santaXpDirty = false;
-			// One fresh look at the next login, in case staff moved the end date or started a new event.
-			santaOver = false;
-			lastSantaFetch = 0;
 			myActivity = null;
 			loginNewsPending = true;
 			battleCursor = -1;
@@ -1009,29 +984,9 @@ public class AsgardiansPlugin extends Plugin
 		String key = TeamBadges.key(event.getName());
 		TeamBadges.Badge badge = badgePlayers.get(key);
 		int index = badge != null ? chatIconManager.chatIconIndex(badgeIcons[badge.getSlot()]) : -1;
-		// Not on a team: a Santa hat for members signed up for Santa Claws while it's live.
-		if (index < 0 && santaHatPainted && santaHats.contains(key))
-		{
-			index = chatIconManager.chatIconIndex(santaHatIcon);
-		}
 		if (index >= 0)
 		{
 			event.getMessageNode().setName(TeamBadges.withBadge(event.getMessageNode().getName(), index));
-		}
-	}
-
-	/** Who gets a Santa hat (signed up, while Santa Claws is live), painting the hat the first time it's needed. */
-	private void updateSantaHats(java.util.List<String> names)
-	{
-		santaHats = TeamBadges.hatKeys(names);
-		if (!santaHatPainted && !santaHats.isEmpty() && santaHatIcon >= 0)
-		{
-			net.runelite.client.util.AsyncBufferedImage hat = itemManager.getImage(net.runelite.api.gameval.ItemID.SANTA_HAT);
-			hat.onLoaded(() -> clientThread.invokeLater(() ->
-			{
-				chatIconManager.updateChatIcon(santaHatIcon, TeamBadges.chatIcon(hat));
-				santaHatPainted = true;
-			}));
 		}
 	}
 
@@ -1069,20 +1024,6 @@ public class AsgardiansPlugin extends Plugin
 			fetchStats();
 		}
 		fetchEggs();
-		// Santa Claws: every tick while its page is open (attacks have countdowns), otherwise every few minutes for the tile.
-		// Nothing at all once the event is over.
-		if (santaEndsAt > 0 && now >= santaEndsAt && !santaOver)
-		{
-			endSanta();
-		}
-		if (!santaOver && ((shown != null && AsgardiansPanel.SANTA.equals(shown.page())) || now - lastSantaFetch >= SANTA_IDLE_MILLIS))
-		{
-			fetchSanta();
-		}
-		if (santaLive && santaXpDirty && now - lastSantaXpSent >= SANTA_XP_MILLIS)
-		{
-			sendSantaXp();
-		}
 		if ((shown != null && shown.membersShown()) || now - lastActivityFetch >= ACTIVITY_IDLE_MILLIS)
 		{
 			fetchMemberActivity();
@@ -2265,9 +2206,8 @@ public class AsgardiansPlugin extends Plugin
 			replaceLine(node, AsgCommands.personal(word, sender, (ClanData.Me) cached[1]));
 			return;
 		}
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		if (key == null)
 		{
 			return;
@@ -2562,9 +2502,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Sends a group action; the reply is the new group list. Errors are shown in a dialog. */
 	private void groupAction(String path, com.google.gson.JsonObject body, String failTitle, Runnable onSuccess)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		if (key == null || groupBusy)
 		{
 			return;
@@ -2678,9 +2617,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Swing thread: sends which tile a drop that fits several should count for, then reloads the board. */
 	private void chooseTile(ClanData.Event event, ClanData.Drop drop, ClanData.TileOption tile)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		String busyKey = ClanTabs.dropBusyKey(drop);
 		if (key == null || !signupsBusy.add(busyKey))
 		{
@@ -2721,9 +2659,8 @@ public class AsgardiansPlugin extends Plugin
 
 	private void loadSignups(ClanData.Event event)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		if (key == null)
 		{
 			return;
@@ -2843,26 +2780,8 @@ public class AsgardiansPlugin extends Plugin
 	private static final long ACTIVITY_RETRY_MILLIS = 30 * 60_000;
 	/** Load clanmates' activities this often while the Members page is closed. */
 	private static final long ACTIVITY_IDLE_MILLIS = 120_000;
-	/** How often the Santa Claws tile reloads while its page isn't open. */
-	private static final long SANTA_IDLE_MILLIS = 300_000;
-	/** How soon after a loot drop the Santa Claws page is fetched again (the drop is sent within a few seconds). */
-	private static final long SANTA_AFTER_DROP_MILLIS = 20_000;
-	private volatile long lastSantaFetch;
-	private final AtomicBoolean fetchingSanta = new AtomicBoolean();
-	/** How often skill totals go to the Santa Claws skilling board while they change. */
-	private static final long SANTA_XP_MILLIS = 60_000;
 	/** The member's skill totals (skill name to XP), from the game's stat events. */
-	private final Map<String, Long> santaXp = new java.util.concurrent.ConcurrentHashMap<>();
-	/** Totals changed (or a new boss came up) since they were last sent. */
-	private volatile boolean santaXpDirty;
-	private volatile long lastSantaXpSent;
-	/** Whether Santa Claws is live, and which boss is up, from the last load. */
-	private volatile boolean santaLive;
-	/** When the event ends, by this computer's clock; 0 until the website has said. */
-	private volatile long santaEndsAt;
-	/** The event is over: nothing about it runs any more, apart from one check at each login. */
-	private volatile boolean santaOver;
-	private volatile int santaBossId = -1;
+	private final Map<String, Long> skillXp = new java.util.concurrent.ConcurrentHashMap<>();
 	private String activityTarget;
 	private int activityTargetTick = -1;
 	private String activitySkill;
@@ -2886,10 +2805,9 @@ public class AsgardiansPlugin extends Plugin
 	@Subscribe
 	public void onStatChanged(StatChanged event)
 	{
-		Long had = santaXp.put(event.getSkill().getName(), (long) event.getXp());
+		Long had = skillXp.put(event.getSkill().getName(), (long) event.getXp());
 		if (had == null || had != event.getXp())
 		{
-			santaXpDirty = true;
 			waitingStale = true;
 		}
 		Integer before = lastXp.put(event.getSkill(), event.getXp());
@@ -2932,7 +2850,7 @@ public class AsgardiansPlugin extends Plugin
 	{
 		return LiveStandings.waiting(clanView, this::killsNow, skill ->
 		{
-			for (Map.Entry<String, Long> e : santaXp.entrySet())
+			for (Map.Entry<String, Long> e : skillXp.entrySet())
 			{
 				if (LiveStandings.key(e.getKey()).equals(skill))
 				{
@@ -2995,9 +2913,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Tells the website what the member is doing, when it changed or a minute has passed. Executor thread. */
 	private void sendActivity()
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		long now = System.currentTimeMillis();
 		if (key == null || !sharing || (activityUnsupported && now < activityUnsupportedUntil))
 		{
@@ -3087,86 +3004,6 @@ public class AsgardiansPlugin extends Plugin
 		map.show(ClanMap.shown(pins, me, client.getWorld(), config.mapOnlyMyWorld()), client.getWorld());
 	}
 
-	/** Loads what clanmates are doing. Executor thread. */
-	/**
-	 * Loads the Santa Claws page (the board, the drops that hurt the current boss, and the member's damage). No event
-	 * hides the Home tile. Executor thread.
-	 */
-	private void fetchSanta()
-	{
-		AsgardiansPanel target = panel;
-		ApiClient.AccountInfo who = account;
-		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
-		if (target == null)
-		{
-			return;
-		}
-		if (key == null)
-		{
-			java.time.Instant now = java.time.Instant.now();
-			SwingUtilities.invokeLater(() -> target.updateSanta(null, "Log in with your clan account to see Santa Claws.", null, now));
-			return;
-		}
-		if (!fetchingSanta.compareAndSet(false, true))
-		{
-			return;
-		}
-		lastSantaFetch = System.currentTimeMillis();
-		api.get(ApiClient.endpoint(address, "santa-claws"), key, SantaData.Page.class, result ->
-		{
-			fetchingSanta.set(false);
-			java.time.Instant now = java.time.Instant.now();
-			if (result.getStatus() == 204 || result.getStatus() == 404)
-			{
-				santaLive = false;
-				santaCodeword = null;
-				updateSantaHats(null);
-				SwingUtilities.invokeLater(() -> target.updateSanta(null, null, null, now));
-			}
-			else if (result.ok())
-			{
-				SantaData.Board board = result.getBody().getBoard();
-				Long left = board != null ? board.millisLeft() : null;
-				santaEndsAt = left != null ? System.currentTimeMillis() + left : 0;
-				SwingUtilities.invokeLater(() -> target.updateSanta(result.getBody(), null, null, now));
-				if (board != null && board.isOver())
-				{
-					endSanta();
-					return;
-				}
-				santaOver = false;
-				updateSantaHats(result.getBody().getHats());
-				noteSantaBoss(result.getBody());
-				announceSanta(result.getBody());
-			}
-			else
-			{
-				String error = result.getStatus() == 0 ? "Can't reach the clan website." : "Santa Claws didn't load (" + result.getStatus() + ").";
-				SwingUtilities.invokeLater(() -> target.updateSanta(null, null, error, now));
-			}
-		});
-	}
-
-	/**
-	 * Santa Claws is over: stops the page reloads, the XP sends, the chat messages, the codeword and the Santa hats, and
-	 * hides the Home tile. Works from the known end time, so it happens even while the website can't be reached.
-	 */
-	private void endSanta()
-	{
-		santaOver = true;
-		santaLive = false;
-		santaXpDirty = false;
-		santaBossId = -1;
-		santaCodeword = null;
-		updateSantaHats(null);
-		AsgardiansPanel shown = panel;
-		if (shown != null)
-		{
-			SwingUtilities.invokeLater(shown::endSanta);
-		}
-	}
-
 	/** How often a battle is checked: the feed of shots while the member's team plays, the page while it's open, else rarely. */
 	private static final long BATTLE_FEED_MILLIS = 10_000;
 	private static final long BATTLE_SHOWN_MILLIS = 15_000;
@@ -3188,9 +3025,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Keeps up with the Battleships event, if there is one. Executor thread. */
 	private void battleTick()
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		ClanView.EventView battle = clanView.battle();
 		AsgardiansPanel shown = panel;
 		if (key == null || !sharing || battle == null || shown == null)
@@ -3357,9 +3193,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Fires a repeat drop at the square the member picked. Executor thread. */
 	private void fireAt(ClanData.Event event, long shotId, BattleData.Cell square)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (target == null)
 		{
@@ -3393,228 +3228,7 @@ public class AsgardiansPlugin extends Plugin
 			});
 	}
 
-	/** The newest Santa Claws entry already turned into chat messages; -1 until the first page sets the starting point. */
-	private volatile long santaSeenId = -1;
-	/** The Santa Claws codeword while the event is live (the codeword overlay shows it), else null. */
-	private volatile String santaCodeword;
-
-	/**
-	 * Chat messages for what's new on the board, with "Event messages" on: the member's own drops hitting the boss,
-	 * and for everyone a boss falling or charging a new attack. The first page only sets the starting point.
-	 */
-	private void announceSanta(SantaData.Page page)
-	{
-		SantaData.Board board = page != null ? page.getBoard() : null;
-		boolean live = board != null && board.getEvent() != null && board.getEvent().isLive();
-		santaCodeword = live && board.getCodeword() != null && !board.getCodeword().trim().isEmpty() ? board.getCodeword().trim() : null;
-		if (!live)
-		{
-			return;
-		}
-		String me = page.getMe() != null ? page.getMe().getRsn() : null;
-		List<String> lines = config.eventMessages() ? SantaMessages.lines(board, santaSeenId, me) : java.util.Collections.emptyList();
-		santaSeenId = SantaMessages.newest(board, Math.max(santaSeenId, 0));
-		if (!lines.isEmpty())
-		{
-			clientThread.invokeLater(() ->
-			{
-				if (client.getGameState() == GameState.LOGGED_IN)
-				{
-					// A handful at most, so a quiet spell then a busy minute doesn't flood chat.
-					lines.stream().skip(Math.max(0, lines.size() - 5)).forEach(this::chat);
-				}
-			});
-		}
-	}
-
-	/** The Santa Claws codeword while the event is live, for the codeword overlay. */
-	String santaCodeword()
-	{
-		return santaCodeword;
-	}
-
-	/** Whether Santa Claws is live and which boss is up; a new boss sends the totals straight away, as its starting point. */
-	private void noteSantaBoss(SantaData.Page page)
-	{
-		SantaData.Board board = page != null ? page.getBoard() : null;
-		boolean live = board != null && board.getEvent() != null && board.getEvent().isLive();
-		SantaData.Encounter boss = live ? board.active() : null;
-		int id = boss != null ? boss.getId() : -1;
-		if (live && id != santaBossId)
-		{
-			santaXpDirty = true;
-			lastSantaXpSent = 0;
-		}
-		santaBossId = id;
-		santaLive = live;
-	}
-
-	/**
-	 * Sends the member's skill totals for the Santa Claws skilling board (the website keeps the current boss's skills
-	 * and counts from the first total it sees during that boss). Executor thread.
-	 */
-	private void sendSantaXp()
-	{
-		ApiClient.AccountInfo who = account;
-		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
-		// Like every other send: only with "Share my data" on, in the clan, on a normal world (never Leagues, Deadman or beta XP).
-		if (key == null || !sharing || santaXp.isEmpty())
-		{
-			return;
-		}
-		santaXpDirty = false;
-		lastSantaXpSent = System.currentTimeMillis();
-		com.google.gson.JsonObject skills = new com.google.gson.JsonObject();
-		santaXp.forEach(skills::addProperty);
-		com.google.gson.JsonObject body = new com.google.gson.JsonObject();
-		body.add("skills", skills);
-		api.post(ApiClient.endpoint(address, "santa-claws/xp"), key, body, com.google.gson.JsonObject.class, result ->
-		{
-			if (!result.ok())
-			{
-				// Try again next time round.
-				santaXpDirty = true;
-			}
-		});
-	}
-
-	/** Santa Claws artwork, by website path, kept once loaded (a few dozen KB each, about 20 in all). */
-	private final Map<String, java.awt.image.BufferedImage> santaPictures = new java.util.concurrent.ConcurrentHashMap<>();
-	/** Pictures on their way, with whoever is waiting for each. Swing thread. */
-	private final Map<String, List<java.util.function.Consumer<java.awt.image.BufferedImage>>> santaPictureWaits = new java.util.HashMap<>();
-
-	/** A Santa Claws picture from the clan website: straight away when loaded before, otherwise once it arrives. Swing thread. */
-	private void santaPicture(String path, java.util.function.Consumer<java.awt.image.BufferedImage> done)
-	{
-		java.awt.image.BufferedImage have = santaPictures.get(path);
-		if (have != null)
-		{
-			done.accept(have);
-			return;
-		}
-		List<java.util.function.Consumer<java.awt.image.BufferedImage>> waiting = santaPictureWaits.get(path);
-		if (waiting != null)
-		{
-			waiting.add(done);
-			return;
-		}
-		waiting = new ArrayList<>();
-		waiting.add(done);
-		santaPictureWaits.put(path, waiting);
-		okhttp3.HttpUrl base = okhttp3.HttpUrl.parse(apiAddress());
-		okhttp3.HttpUrl url = base != null ? base.resolve(path) : null;
-		// Only pictures on the clan website itself, so a link elsewhere can't make the client call another server.
-		if (url == null || !url.host().equalsIgnoreCase(base.host()) || !url.scheme().equals(base.scheme()))
-		{
-			santaPictureWaits.remove(path);
-			return;
-		}
-		api.image(url, img -> SwingUtilities.invokeLater(() ->
-		{
-			List<java.util.function.Consumer<java.awt.image.BufferedImage>> waiters = santaPictureWaits.remove(path);
-			if (img == null || waiters == null)
-			{
-				return;
-			}
-			santaPictures.put(path, img);
-			waiters.forEach(w -> w.accept(img));
-		}));
-	}
-
-	/** Presses Defend! on a Santa Claws attack as the logged-in member. Executor thread. */
-	private void santaDefend(long attackId)
-	{
-		AsgardiansPanel target = panel;
-		ApiClient.AccountInfo who = account;
-		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
-		if (target == null)
-		{
-			return;
-		}
-		if (key == null)
-		{
-			SwingUtilities.invokeLater(() -> target.santaDefended(attackId, "Log in with your clan account to defend."));
-			return;
-		}
-		api.post(ApiClient.endpoint(address, "santa-claws/attacks/" + attackId + "/defend"), key, new com.google.gson.JsonObject(), SantaData.Rally.class,
-			result ->
-			{
-				String message;
-				if (result.ok())
-				{
-					SantaData.Rally r = result.getBody();
-					message = r.isBlocked() ? "Blocked! You made it " + r.getRallied() + " / " + r.getTarget() + "."
-						: "You're defending! " + r.getRallied() + " / " + r.getTarget() + " so far. Get your clanmates in!";
-				}
-				else
-				{
-					message = result.getStatus() == 0 ? "Can't reach the clan website." : SantaTabs.problemText(gson, result.getError());
-				}
-				SwingUtilities.invokeLater(() -> target.santaDefended(attackId, message));
-			});
-	}
-
-	/** Votes for one of a Santa Claws question attack's options as the logged-in member (once each). Executor thread. */
-	private void santaVote(long attackId, String option)
-	{
-		AsgardiansPanel target = panel;
-		ApiClient.AccountInfo who = account;
-		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
-		if (target == null)
-		{
-			return;
-		}
-		if (key == null)
-		{
-			SwingUtilities.invokeLater(() -> target.santaDefended(attackId, "Log in with your clan account to vote."));
-			return;
-		}
-		com.google.gson.JsonObject body = new com.google.gson.JsonObject();
-		body.addProperty("option", option);
-		api.post(ApiClient.endpoint(address, "santa-claws/attacks/" + attackId + "/vote"), key, body, com.google.gson.JsonObject.class,
-			result ->
-			{
-				if (result.ok() || result.getStatus() == 409)
-				{
-					// 409: already voted (maybe on Discord); either way this member's vote is in, so lock the buttons.
-					String message = result.ok() ? "You voted " + option + ". The most-voted answer when time's up decides it."
-						: SantaTabs.problemText(gson, result.getError());
-					SwingUtilities.invokeLater(() -> target.santaVoted(attackId, result.ok() ? option : null, message));
-					return;
-				}
-				String message = result.getStatus() == 0 ? "Can't reach the clan website." : SantaTabs.problemText(gson, result.getError());
-				SwingUtilities.invokeLater(() -> target.santaDefended(attackId, message));
-			});
-	}
-
-	/** Spends one of the clan's skips on a Santa Claws attack (the website checks Moderator rank). Executor thread. */
-	private void santaSkip(long attackId)
-	{
-		AsgardiansPanel target = panel;
-		ApiClient.AccountInfo who = account;
-		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
-		if (target == null)
-		{
-			return;
-		}
-		if (key == null)
-		{
-			SwingUtilities.invokeLater(() -> target.santaDefended(attackId, "Log in with your clan account to use a skip."));
-			return;
-		}
-		api.post(ApiClient.endpoint(address, "santa-claws/attacks/" + attackId + "/skip"), key, new com.google.gson.JsonObject(),
-			com.google.gson.JsonObject.class, result ->
-			{
-				String message = result.ok() ? "Skipped! That attack is cancelled."
-					: result.getStatus() == 0 ? "Can't reach the clan website." : SantaTabs.problemText(gson, result.getError());
-				SwingUtilities.invokeLater(() -> target.santaDefended(attackId, message));
-			});
-	}
-
+	/** Loads what clanmates are doing. Executor thread. */
 	private void fetchMemberActivity()
 	{
 		ApiClient.AccountInfo who = account;
@@ -3676,9 +3290,8 @@ public class AsgardiansPlugin extends Plugin
 	 */
 	private void staffNotes(String rsn, String text, String deleteId)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (target == null)
 		{
@@ -3722,9 +3335,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Loads a clanmate's profile for the panel. Executor thread. */
 	private void fetchProfile(String rsn)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (key == null || !sharing || target == null)
 		{
@@ -3899,9 +3511,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Members due a rank up, for staff. Executor thread. */
 	private void fetchRankUps()
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (target == null)
 		{
@@ -3929,9 +3540,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Staff set the message of the day (empty clears it) or post to News. Executor thread. */
 	private void staffPost(String which, com.google.gson.JsonObject body)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (target == null)
 		{
@@ -4596,11 +4206,6 @@ public class AsgardiansPlugin extends Plugin
 
 	private void submit(Record record, boolean wantsScreenshot)
 	{
-		if (santaLive && record.getType() == Record.Type.loot)
-		{
-			// The drop may count for Santa Claws: look again shortly, so "your drop hit…" comes quickly.
-			executor.schedule(this::fetchSanta, SANTA_AFTER_DROP_MILLIS, TimeUnit.MILLISECONDS);
-		}
 		if ("live".equals(battleStatus) && settings.getScreenshots().watched(record))
 		{
 			// A shot: send it now rather than with the next batch, once its screenshot has been taken.
@@ -4841,6 +4446,13 @@ public class AsgardiansPlugin extends Plugin
 	private String installKey(String address, ApiClient.AccountInfo who)
 	{
 		return configManager.getConfiguration(AsgardiansConfig.GROUP, installKeyName(address, who.getHash()));
+	}
+
+	/** The logged-in account's install key, or null when logged out or not registered yet. */
+	private String accountKey(String address)
+	{
+		ApiClient.AccountInfo who = account;
+		return who != null ? installKey(address, who) : null;
 	}
 
 	private void ensureRegistered()

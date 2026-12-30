@@ -37,7 +37,7 @@ final class PanelChrome
 	/** The orange line icons on the Home tiles. */
 	enum Icon
 	{
-		EVENTS, BINGO, GROUPS, PARTY, MEMBERS, DROPS, LEADERBOARD, PROFILE, NEWS, PBS, STAFF, SANTA
+		EVENTS, BINGO, GROUPS, PARTY, MEMBERS, DROPS, LEADERBOARD, PROFILE, NEWS, PBS, STAFF
 	}
 
 	/**
@@ -108,15 +108,17 @@ final class PanelChrome
 		}
 	}
 
-	/** A "<" that goes back to Home. */
-	private static class Arrow extends JComponent
+	/** A small drawn button in the header that lights up under the mouse. */
+	private abstract static class HeaderButton extends JComponent
 	{
+		private final Color idle;
 		private boolean hover;
 
-		Arrow(Runnable action)
+		HeaderButton(int width, String tip, Color idle, Runnable action)
 		{
-			setPreferredSize(new Dimension(14, 26));
-			setToolTipText("Back to Home");
+			this.idle = idle;
+			setPreferredSize(new Dimension(width, 26));
+			setToolTipText(tip);
 			setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 			addHierarchyListener(e ->
 			{
@@ -154,172 +156,79 @@ final class PanelChrome
 		protected void paintComponent(Graphics g)
 		{
 			Graphics2D g2 = smooth(g);
-			g2.setColor(hover ? HIGHLIGHT : TEXT);
+			g2.setColor(hover ? HIGHLIGHT : idle);
+			draw(g2);
+			g2.dispose();
+		}
+
+		abstract void draw(Graphics2D g2);
+	}
+
+	/** A "<" that goes back to Home. */
+	private static class Arrow extends HeaderButton
+	{
+		Arrow(Runnable action)
+		{
+			super(14, "Back to Home", TEXT, action);
+		}
+
+		@Override
+		void draw(Graphics2D g2)
+		{
 			g2.setStroke(new BasicStroke(2f));
 			int cy = getHeight() / 2;
 			g2.drawPolyline(new int[]{8, 3, 8}, new int[]{cy - 5, cy, cy + 5}, 3);
-			g2.dispose();
 		}
 	}
 
 	/** A circular arrow that reloads the page. */
-	private static class Refresh extends JComponent
+	private static class Refresh extends HeaderButton
 	{
-		private boolean hover;
-
 		Refresh(Runnable action)
 		{
-			setPreferredSize(new Dimension(20, 26));
-			setToolTipText("Refresh");
-			setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-			addHierarchyListener(e ->
-			{
-				if (!isShowing() && hover)
-				{
-					hover = false;
-					repaint();
-				}
-			});
-			addMouseListener(new MouseAdapter()
-			{
-				@Override
-				public void mousePressed(MouseEvent e)
-				{
-					action.run();
-				}
-
-				@Override
-				public void mouseEntered(MouseEvent e)
-				{
-					hover = true;
-					repaint();
-				}
-
-				@Override
-				public void mouseExited(MouseEvent e)
-				{
-					hover = false;
-					repaint();
-				}
-			});
+			super(20, "Refresh", QUIET, action);
 		}
 
 		@Override
-		protected void paintComponent(Graphics g)
+		void draw(Graphics2D g2)
 		{
-			Graphics2D g2 = smooth(g);
-			g2.setColor(hover ? HIGHLIGHT : QUIET);
 			g2.setStroke(new BasicStroke(2f));
 			int cy = getHeight() / 2;
 			g2.draw(new Arc2D.Float(3, cy - 7, 14, 14, 60, 290, Arc2D.OPEN));
 			g2.fillPolygon(new int[]{14, 19, 13}, new int[]{cy - 9, cy - 5, cy - 2}, 3);
-			g2.dispose();
 		}
 	}
 
 	/** A house that goes straight back to Home. */
-	private static class HomeButton extends JComponent
+	private static class HomeButton extends HeaderButton
 	{
-		private boolean hover;
-
 		HomeButton(Runnable action)
 		{
-			setPreferredSize(new Dimension(20, 26));
-			setToolTipText("Home");
-			setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-			addHierarchyListener(e ->
-			{
-				if (!isShowing() && hover)
-				{
-					hover = false;
-					repaint();
-				}
-			});
-			addMouseListener(new MouseAdapter()
-			{
-				@Override
-				public void mousePressed(MouseEvent e)
-				{
-					action.run();
-				}
-
-				@Override
-				public void mouseEntered(MouseEvent e)
-				{
-					hover = true;
-					repaint();
-				}
-
-				@Override
-				public void mouseExited(MouseEvent e)
-				{
-					hover = false;
-					repaint();
-				}
-			});
+			super(20, "Home", QUIET, action);
 		}
 
 		@Override
-		protected void paintComponent(Graphics g)
+		void draw(Graphics2D g2)
 		{
-			Graphics2D g2 = smooth(g);
-			g2.setColor(hover ? HIGHLIGHT : QUIET);
 			int cx = getWidth() / 2, cy = getHeight() / 2;
 			g2.fillPolygon(new int[]{cx - 8, cx, cx + 8}, new int[]{cy - 1, cy - 8, cy - 1}, 3);
 			g2.fillRect(cx - 6, cy - 1, 12, 8);
 			g2.setColor(PanelParts.BACKGROUND);
 			g2.fillRect(cx - 2, cy + 2, 4, 5);
-			g2.dispose();
 		}
 	}
 
 	/** A cog that opens the settings page. */
-	private static class Cog extends JComponent
+	private static class Cog extends HeaderButton
 	{
-		private boolean hover;
-
 		Cog(Runnable action)
 		{
-			setPreferredSize(new Dimension(20, 26));
-			setToolTipText("Settings");
-			setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-			addHierarchyListener(e ->
-			{
-				if (!isShowing() && hover)
-				{
-					hover = false;
-					repaint();
-				}
-			});
-			addMouseListener(new MouseAdapter()
-			{
-				@Override
-				public void mousePressed(MouseEvent e)
-				{
-					action.run();
-				}
-
-				@Override
-				public void mouseEntered(MouseEvent e)
-				{
-					hover = true;
-					repaint();
-				}
-
-				@Override
-				public void mouseExited(MouseEvent e)
-				{
-					hover = false;
-					repaint();
-				}
-			});
+			super(20, "Settings", QUIET, action);
 		}
 
 		@Override
-		protected void paintComponent(Graphics g)
+		void draw(Graphics2D g2)
 		{
-			Graphics2D g2 = smooth(g);
-			g2.setColor(hover ? HIGHLIGHT : QUIET);
 			int cx = getWidth() / 2, cy = getHeight() / 2;
 			g2.fillOval(cx - 6, cy - 6, 12, 12);
 			for (int i = 0; i < 8; i++)
@@ -330,7 +239,6 @@ final class PanelChrome
 			}
 			g2.setColor(PanelParts.BACKGROUND);
 			g2.fillOval(cx - 3, cy - 3, 6, 6);
-			g2.dispose();
 		}
 	}
 
@@ -638,15 +546,6 @@ final class PanelChrome
 			case PROFILE:
 				g.drawOval(cx - 4, cy - 10, 8, 8);
 				g.drawArc(cx - 9, cy, 18, 16, 0, 180);
-				break;
-			case SANTA:
-				// A Santa hat: a red cone flopping right, a white brim and a bobble.
-				g.setColor(SantaTabs.SANTA_RED);
-				g.fillPolygon(new int[]{cx - 9, cx + 7, cx + 1}, new int[]{cy + 4, cy + 4, cy - 10}, 3);
-				g.fillPolygon(new int[]{cx - 1, cx + 3, cx + 10}, new int[]{cy - 8, cy - 6, cy - 1}, 3);
-				g.setColor(java.awt.Color.WHITE);
-				g.fillRoundRect(cx - 11, cy + 3, 21, 6, 5, 5);
-				g.fillOval(cx + 7, cy - 3, 6, 6);
 				break;
 			case PBS:
 				g.drawOval(cx - 8, cy - 7, 16, 16);

@@ -184,28 +184,7 @@ class ApiClient
 			.header("Idempotency-Key", idempotencyKey(records))
 			.post(requestBody)
 			.build();
-		http.newCall(request).enqueue(new Callback()
-		{
-			@Override
-			public void onFailure(Call call, IOException e)
-			{
-				done.accept(new SubmitResult(0, e.getMessage()));
-			}
-
-			@Override
-			public void onResponse(Call call, Response response)
-			{
-				try (ResponseBody responseBody = response.body())
-				{
-					String text = responseBody != null ? responseBody.string() : "";
-					done.accept(new SubmitResult(response.code(), response.isSuccessful() ? null : errorFrom(text)));
-				}
-				catch (IOException e)
-				{
-					done.accept(new SubmitResult(response.code(), e.getMessage()));
-				}
-			}
-		});
+		submit(request, done);
 	}
 
 	/** Sends every PB RuneLite has stored for this account. The server upserts each by key. */
@@ -248,34 +227,7 @@ class ApiClient
 	/** A read-only call, parsed into the given class. Build the URL with {@link #endpoint}. */
 	<T> void get(HttpUrl url, String installKey, Class<T> type, Consumer<GetResult<T>> done)
 	{
-		Request request = new Request.Builder().url(url).header(INSTALL_KEY_HEADER, installKey).get().build();
-		http.newCall(request).enqueue(new Callback()
-		{
-			@Override
-			public void onFailure(Call call, IOException e)
-			{
-				done.accept(new GetResult<>(0, null, e.getMessage()));
-			}
-
-			@Override
-			public void onResponse(Call call, Response response)
-			{
-				try (ResponseBody responseBody = response.body())
-				{
-					String text = responseBody != null ? responseBody.string() : "";
-					if (!response.isSuccessful())
-					{
-						done.accept(new GetResult<>(response.code(), null, errorFrom(text)));
-						return;
-					}
-					done.accept(new GetResult<>(response.code(), gson.fromJson(text, type), null));
-				}
-				catch (IOException | JsonParseException e)
-				{
-					done.accept(new GetResult<>(response.code(), null, "Bad response: " + e.getMessage()));
-				}
-			}
-		});
+		send(new Request.Builder().url(url).header(INSTALL_KEY_HEADER, installKey).get().build(), type, done);
 	}
 
 	/** Signs the member up for an event with their form answers. */
@@ -284,18 +236,13 @@ class ApiClient
 	{
 		JsonObject body = new JsonObject();
 		body.add("answers", gson.toJsonTree(answers));
-		send(new Request.Builder().url(endpoint(address, "events/" + eventId + "/signup"))
-			.header(INSTALL_KEY_HEADER, installKey)
-			.post(RequestBody.create(JSON, gson.toJson(body))).build(), ClanData.SignupResult.class, done);
+		post(endpoint(address, "events/" + eventId + "/signup"), installKey, body, ClanData.SignupResult.class, done);
 	}
 
-	/** Withdraws the member from an event. */
 	/** A group finder action (create, join, leave, close, kick or check in). Every reply is the whole group list. */
 	void groups(String address, String installKey, String path, JsonObject body, Consumer<GetResult<ClanData.GroupList>> done)
 	{
-		send(new Request.Builder().url(endpoint(address, path))
-			.header(INSTALL_KEY_HEADER, installKey)
-			.post(RequestBody.create(JSON, gson.toJson(body))).build(), ClanData.GroupList.class, done);
+		post(endpoint(address, path), installKey, body, ClanData.GroupList.class, done);
 	}
 
 	/** Puts a drop that fits several tiles on the one the member picked. */
@@ -304,42 +251,13 @@ class ApiClient
 	{
 		JsonObject body = new JsonObject();
 		body.addProperty("tileId", tileId);
-		send(new Request.Builder().url(endpoint(address, "events/" + eventId + "/drops/" + dropId + "/tile"))
-			.header(INSTALL_KEY_HEADER, installKey)
-			.post(RequestBody.create(JSON, gson.toJson(body))).build(), ClanData.TileChoice.class, done);
+		post(endpoint(address, "events/" + eventId + "/drops/" + dropId + "/tile"), installKey, body, ClanData.TileChoice.class, done);
 	}
 
+	/** Withdraws the member from an event. */
 	void withdraw(String address, String installKey, String eventId, Consumer<GetResult<ClanData.SignupResult>> done)
 	{
-		send(new Request.Builder().url(endpoint(address, "events/" + eventId + "/signup"))
-			.header(INSTALL_KEY_HEADER, installKey)
-			.delete().build(), ClanData.SignupResult.class, done);
-	}
-
-	/** Downloads a picture (null when it can't be had). Reports back on OkHttp's thread. */
-	void image(HttpUrl url, Consumer<java.awt.image.BufferedImage> done)
-	{
-		http.newCall(new Request.Builder().url(url).get().build()).enqueue(new Callback()
-		{
-			@Override
-			public void onFailure(Call call, IOException e)
-			{
-				done.accept(null);
-			}
-
-			@Override
-			public void onResponse(Call call, Response response)
-			{
-				try (ResponseBody body = response.body())
-				{
-					done.accept(response.isSuccessful() && body != null ? javax.imageio.ImageIO.read(body.byteStream()) : null);
-				}
-				catch (IOException e)
-				{
-					done.accept(null);
-				}
-			}
-		});
+		delete(endpoint(address, "events/" + eventId + "/signup"), installKey, ClanData.SignupResult.class, done);
 	}
 
 	/** DELETEs and reads the reply as {@code type}. */
@@ -397,6 +315,11 @@ class ApiClient
 			.header(INSTALL_KEY_HEADER, installKey)
 			.put(RequestBody.create(JSON, json))
 			.build();
+		submit(request, done);
+	}
+
+	private void submit(Request request, Consumer<SubmitResult> done)
+	{
 		http.newCall(request).enqueue(new Callback()
 		{
 			@Override
