@@ -111,6 +111,8 @@ final class ClanData
 		/** The member's team in this event, if any. */
 		private String teamId;
 		private boolean hasBoard;
+		/** A bingo event played as Battleships: its page comes from GET /plugin/events/{id}/battleships. */
+		private boolean battleships;
 		private String summary;
 		private String url;
 		/** calendar, bingo, r2r, twisted-rainbow, toz or wom; picks the event's view. */
@@ -151,6 +153,12 @@ final class ClanData
 		boolean isUpcoming()
 		{
 			return "upcoming".equals(status);
+		}
+
+		/** A Battleships event that finished a few days ago at most, whose result is still worth showing. */
+		boolean isRecentBattle(Instant now)
+		{
+			return battleships && "finished".equals(status) && end() != null && end().isAfter(now.minus(java.time.Duration.ofDays(3)));
 		}
 
 		Instant start()

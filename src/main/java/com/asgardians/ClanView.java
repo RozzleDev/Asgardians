@@ -197,6 +197,24 @@ class ClanView
 		return out;
 	}
 
+	/** The Battleships event to follow: the member's own first, then a running one, one coming up, one just finished. Or null. */
+	EventView battle()
+	{
+		EventView best = null;
+		int bestScore = -1;
+		for (EventView view : events)
+		{
+			ClanData.Event e = view.getEvent();
+			int score = !e.isBattleships() ? -1 : (e.getTeamId() != null ? 10 : 0) + (e.isLive() ? 2 : e.isUpcoming() ? 1 : 0);
+			if (score > bestScore)
+			{
+				best = view;
+				bestScore = score;
+			}
+		}
+		return best;
+	}
+
 	List<EventView> upcoming()
 	{
 		List<EventView> out = new ArrayList<>();
@@ -472,7 +490,8 @@ class ClanView
 		List<String> out = new ArrayList<>();
 		for (EventView view : events)
 		{
-			if (!view.getEvent().isIn())
+			// Battleships tells of each shot itself (BattleMessages).
+			if (!view.getEvent().isIn() || view.getEvent().isBattleships())
 			{
 				continue;
 			}
@@ -529,7 +548,7 @@ class ClanView
 		}
 		for (EventView view : events)
 		{
-			if (!view.getEvent().isIn())
+			if (!view.getEvent().isIn() || view.getEvent().isBattleships())
 			{
 				continue;
 			}

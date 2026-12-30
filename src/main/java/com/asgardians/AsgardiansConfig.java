@@ -254,6 +254,68 @@ public interface AsgardiansConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = BoardWindow.ON_TOP_KEY,
+		name = "Pop-out board stays on top",
+		description = "Keep the pop-out bingo or Battleships board above your other windows. The link in that window changes this too.",
+		section = eventsSection,
+		position = 1
+	)
+	default boolean boardWindowOnTop()
+	{
+		return false;
+	}
+
+	@ConfigItem(
+		keyName = "battlePopups",
+		name = "Battleships popups",
+		description = "Act out each shot on screen while your team is in a Battleships event: hits, misses and sunk ships, both ways. Only players in the event see them. The ding and fireworks settings below also cover your team's hits.",
+		section = eventsSection,
+		position = 1
+	)
+	default boolean battlePopups()
+	{
+		return true;
+	}
+
+	@ConfigItem(
+		keyName = "battleHideRisky",
+		name = "Hide Battleships in raids",
+		description = "No Battleships popups or fireworks inside the Chambers of Xeric, Theatre of Blood, Tombs of Amascut, the Inferno or the Fortis Colosseum. Shots are still told in chat, and popups you miss aren't replayed.",
+		section = eventsSection,
+		position = 1
+	)
+	default boolean battleHideRisky()
+	{
+		return true;
+	}
+
+	@Range(min = 0, max = 100)
+	@Units(Units.PERCENT)
+	@ConfigItem(
+		keyName = "battleTransparency",
+		name = "Battleships transparency",
+		description = "How see-through the background of the Battleships popups is. 0% is solid; 100% leaves only the ships and words. The colour is RuneLite's own overlay background colour.",
+		section = eventsSection,
+		position = 1
+	)
+	default int battleTransparency()
+	{
+		return 40;
+	}
+
+	@ConfigItem(
+		keyName = "battleMisses",
+		name = "Show Battleships misses",
+		description = "Include misses in the Battleships popups and chat messages. Off shows hits and sunk ships only.",
+		section = eventsSection,
+		position = 1
+	)
+	default boolean battleMisses()
+	{
+		return true;
+	}
+
+	@ConfigItem(
 		keyName = "tileSound",
 		name = "Ding when my team completes a tile",
 		description = "Play the boss unique-drop ding when your team completes a bingo tile. Other teams' tiles don't ding.",

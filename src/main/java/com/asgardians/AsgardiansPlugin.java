@@ -56,6 +56,7 @@ import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.config.RuneLiteConfig;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.ServerNpcLoot;
@@ -180,6 +181,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Events and News: how often to reload, faster while a board you're on is live. */
 	private static final long CLAN_REFRESH_MILLIS = 5 * 60_000;
 	private static final long BOARD_REFRESH_MILLIS = 2 * 60_000;
+	/** While the board is open in its own window. A little under a minute, as the check runs every 30 seconds. */
+	private static final long BOARD_WATCHED_MILLIS = 55_000;
 	private static final java.time.Duration REMINDER_WINDOW = java.time.Duration.ofMinutes(15);
 	/** How long after sending a watched item to reload the boards, giving the website time to match it. */
 	private static final long WATCHED_REFRESH_SECONDS = 20;
@@ -239,6 +242,10 @@ public class AsgardiansPlugin extends Plugin
 	private ClanFetcher clanFetcher;
 	private CodewordOverlay codewordOverlay;
 	private GroupAlertOverlay groupAlertOverlay;
+	@Inject
+	private RuneLiteConfig runeLiteConfig;
+
+	private BattleOverlay battleOverlay;
 	private volatile ClanView clanView = ClanView.empty();
 	private volatile long lastClanFetch;
 	/** The member's clan profile for the Connection card. */
@@ -420,6 +427,9 @@ public class AsgardiansPlugin extends Plugin
 		overlayManager.add(readyCheckOverlay);
 		groupAlertOverlay = new GroupAlertOverlay(this, () -> config.groupOverlay(), System::currentTimeMillis);
 		overlayManager.add(groupAlertOverlay);
+		battleOverlay = new BattleOverlay(this, () -> config.battlePopups() && !battleHidden(),
+			() -> BattleOverlay.background(runeLiteConfig.overlayBackgroundColor(), config.battleTransparency()), System::currentTimeMillis);
+		overlayManager.add(battleOverlay);
 
 		panel = new AsgardiansPanel(new AsgardiansPanel.Settings()
 		{
@@ -589,6 +599,7 @@ public class AsgardiansPlugin extends Plugin
 				answerReadyCheck(ready);
 			}
 		});
+		panel.setBattleShooter((event, shotId, square) -> executor.execute(() -> fireAt(event, shotId, square)));
 		panel.setSantaActions(() -> executor.execute(this::fetchSanta), id -> executor.execute(() -> santaDefend(id)),
 			id -> executor.execute(() -> santaSkip(id)), (id, option) -> executor.execute(() -> santaVote(id, option)));
 		panel.setSantaImages(new SantaPictures.Images()
@@ -650,6 +661,7 @@ public class AsgardiansPlugin extends Plugin
 		pbTask = executor.scheduleWithFixedDelay(this::pbSyncTick, 5, 2, TimeUnit.SECONDS);
 		clanTask = executor.scheduleWithFixedDelay(this::clanTick, 5, 30, TimeUnit.SECONDS);
 		groupTask = executor.scheduleWithFixedDelay(this::groupTick, 6, 5, TimeUnit.SECONDS);
+		battleTask = executor.scheduleWithFixedDelay(this::battleTick, 7, 2, TimeUnit.SECONDS);
 		clientThread.invokeLater(this::onAccountState);
 		log.info("Asgardians Clan started, API address {}", apiAddress());
 	}
@@ -666,12 +678,17 @@ public class AsgardiansPlugin extends Plugin
 		}
 		commandProfiles.clear();
 		// Null checks: RuneLite also calls this after a start that failed part way.
-		for (java.util.concurrent.Future<?> task : new java.util.concurrent.Future<?>[]{flushTask, settingsTask, pbTask, clanTask, groupTask})
+		for (java.util.concurrent.Future<?> task : new java.util.concurrent.Future<?>[]{flushTask, settingsTask, pbTask, clanTask, groupTask, battleTask})
 		{
 			if (task != null)
 			{
 				task.cancel(false);
 			}
+		}
+		if (battleOverlay != null)
+		{
+			overlayManager.remove(battleOverlay);
+			battleOverlay = null;
 		}
 		if (groupAlertOverlay != null)
 		{
@@ -699,6 +716,11 @@ public class AsgardiansPlugin extends Plugin
 			clientToolbar.removeNavigation(navButton);
 		}
 		navButton = null;
+		if (panel != null)
+		{
+			// Its board window would otherwise be left behind.
+			SwingUtilities.invokeLater(panel::closePopOut);
+		}
 		panel = null;
 		PanelParts.setItemIcons(null);
 		PanelParts.setEventIcons(null);
@@ -745,6 +767,12 @@ public class AsgardiansPlugin extends Plugin
 			lastSantaFetch = 0;
 			myActivity = null;
 			loginNewsPending = true;
+			battleCursor = -1;
+			battleStatus = null;
+			if (battleOverlay != null)
+			{
+				battleOverlay.clear();
+			}
 			executor.execute(this::flush);
 			refreshPanel();
 		}
@@ -805,6 +833,14 @@ public class AsgardiansPlugin extends Plugin
 		if ("showClanMap".equals(event.getKey()) || "mapOnlyMyWorld".equals(event.getKey()))
 		{
 			clientThread.invokeLater(this::drawClanMap);
+		}
+		if (BoardWindow.ON_TOP_KEY.equals(event.getKey()))
+		{
+			AsgardiansPanel target = panel;
+			if (target != null)
+			{
+				SwingUtilities.invokeLater(target::popOutOnTopChanged);
+			}
 		}
 		if ("shareActivity".equals(event.getKey()) || "shareLocation".equals(event.getKey()))
 		{
@@ -1021,12 +1057,12 @@ public class AsgardiansPlugin extends Plugin
 	private void clanTick()
 	{
 		long now = System.currentTimeMillis();
-		long interval = hasLiveBoard() ? BOARD_REFRESH_MILLIS : CLAN_REFRESH_MILLIS;
+		AsgardiansPanel shown = panel;
+		long interval = !hasLiveBoard() ? CLAN_REFRESH_MILLIS : shown != null && shown.popOutOpen() ? BOARD_WATCHED_MILLIS : BOARD_REFRESH_MILLIS;
 		if (now - lastClanFetch >= interval)
 		{
 			refreshClan(true);
 		}
-		AsgardiansPanel shown = panel;
 		// Every few minutes even while closed, so the Home tiles for Drops and PBs have something to show.
 		if (now - lastStatsFetch >= (shown != null && shown.statsShown() ? STATS_SHOWN_MILLIS : STATS_IDLE_MILLIS))
 		{
@@ -1231,6 +1267,12 @@ public class AsgardiansPlugin extends Plugin
 		{
 			playSound(TILE_SOUND, config.tileVolume());
 		}
+		fireworks();
+	}
+
+	/** Level-up fireworks on the member, when they have them on. Client thread. */
+	private void fireworks()
+	{
 		Player local = client.getLocalPlayer();
 		if (config.tileFireworks() && local != null)
 		{
@@ -3125,6 +3167,232 @@ public class AsgardiansPlugin extends Plugin
 		}
 	}
 
+	/** How often a battle is checked: the feed of shots while the member's team plays, the page while it's open, else rarely. */
+	private static final long BATTLE_FEED_MILLIS = 10_000;
+	private static final long BATTLE_SHOWN_MILLIS = 15_000;
+	private static final long BATTLE_IDLE_MILLIS = 5 * 60_000;
+	/** At most this many chat lines and popups from one check. */
+	private static final int BATTLE_BURST = 5;
+
+	private ScheduledFuture<?> battleTask;
+	private final AtomicBoolean battlePolling = new AtomicBoolean();
+	/** The newest shot already told; -1 until the first check sets the starting point, so old shots are never replayed. */
+	private volatile long battleCursor = -1;
+	/** The battle's status when last checked, or null when there's none. */
+	private volatile String battleStatus;
+	private volatile String battleEventId;
+	/** When the feed was last asked, and the whole page last loaded. */
+	private volatile long battlePolled;
+	private volatile long battleLoaded;
+
+	/** Keeps up with the Battleships event, if there is one. Executor thread. */
+	private void battleTick()
+	{
+		ApiClient.AccountInfo who = account;
+		String address = apiAddress();
+		String key = who != null ? installKey(address, who) : null;
+		ClanView.EventView battle = clanView.battle();
+		AsgardiansPanel shown = panel;
+		if (key == null || !sharing || battle == null || shown == null)
+		{
+			return;
+		}
+		ClanData.Event event = battle.getEvent();
+		String id = event.getId();
+		if (!id.equals(battleEventId))
+		{
+			battleEventId = id;
+			battleCursor = -1;
+			battleStatus = null;
+			battleLoaded = 0;
+			battlePolled = 0;
+		}
+		long now = System.currentTimeMillis();
+		if (event.getTeamId() != null && event.isLive() && !"final".equals(battleStatus))
+		{
+			if (now - battlePolled >= BATTLE_FEED_MILLIS && battlePolling.compareAndSet(false, true))
+			{
+				battlePolled = now;
+				pollShots(address, key, event);
+			}
+			return;
+		}
+		if (now - battleLoaded >= (shown.battleShown() ? BATTLE_SHOWN_MILLIS : BATTLE_IDLE_MILLIS) && battlePolling.compareAndSet(false, true))
+		{
+			loadBattle(address, key, event, null);
+		}
+	}
+
+	/** Asks for shots since the last check; anything new reloads the page, then is told in chat and on screen. */
+	private void pollShots(String address, String key, ClanData.Event event)
+	{
+		long after = battleCursor;
+		okhttp3.HttpUrl url = ApiClient.endpoint(address, "events/" + event.getId() + "/battleships/shots");
+		api.get(after < 0 ? url : url.newBuilder().addQueryParameter("after", String.valueOf(after)).build(), key, BattleData.Feed.class, result ->
+		{
+			if (!result.ok() || result.getBody() == null)
+			{
+				battlePolling.set(false);
+				return;
+			}
+			BattleData.Feed feed = result.getBody();
+			boolean stale = System.currentTimeMillis() - battleLoaded >= BATTLE_IDLE_MILLIS;
+			if (ClanView.orEmpty(feed.getShots()).isEmpty() && java.util.Objects.equals(feed.getStatus(), battleStatus) && !stale
+				&& !(panel != null && panel.battleShown() && System.currentTimeMillis() - battleLoaded >= BATTLE_SHOWN_MILLIS))
+			{
+				battlePolling.set(false);
+				return;
+			}
+			loadBattle(address, key, event, feed);
+		});
+	}
+
+	/** Loads the page. {@code feed} holds the shots to tell afterwards, or null. */
+	private void loadBattle(String address, String key, ClanData.Event event, BattleData.Feed feed)
+	{
+		battleLoaded = System.currentTimeMillis();
+		api.get(ApiClient.endpoint(address, "events/" + event.getId() + "/battleships"), key, BattleData.View.class, result ->
+		{
+			battlePolling.set(false);
+			AsgardiansPanel target = panel;
+			if (target == null || !event.getId().equals(battleEventId))
+			{
+				return;
+			}
+			BattleData.View view = result.ok() ? result.getBody() : null;
+			String error = view != null ? null : result.getStatus() == 0 ? "Can't reach the clan website."
+				: "The battle didn't load (" + result.getStatus() + ").";
+			SwingUtilities.invokeLater(() -> target.updateBattle(event.getId(), view, error));
+			if (view == null)
+			{
+				// The cursor hasn't moved, so the same shots are told once the page loads.
+				battleLoaded = 0;
+				return;
+			}
+			String before = battleStatus;
+			battleStatus = view.getStatus();
+			boolean first = battleCursor < 0;
+			if (feed != null)
+			{
+				battleCursor = feed.getCursor();
+			}
+			clientThread.invokeLater(() ->
+			{
+				if (client.getGameState() == GameState.LOGGED_IN || client.getGameState() == GameState.LOADING)
+				{
+					tellBattle(view, feed == null || first ? List.of() : ClanView.orEmpty(feed.getShots()), before);
+				}
+			});
+		});
+	}
+
+	/** Whether the member is somewhere risky and wants no Battleships popups there. Client thread. */
+	private boolean battleHidden()
+	{
+		Player local = client.getLocalPlayer();
+		if (!config.battleHideRisky() || local == null)
+		{
+			return false;
+		}
+		return client.getVarbitValue(VarbitID.RAIDS_CLIENT_INDUNGEON) == 1
+			|| client.getVarbitValue(VarbitID.TOB_CLIENT_PARTYSTATUS) >= 2
+			|| local.getLocalLocation() != null
+			&& RiskyAreas.contains(WorldPoint.fromLocalInstance(client, local.getLocalLocation()).getRegionID());
+	}
+
+	/** Chat lines, popups, the ding and the fireworks for new shots, for members on one of the teams only. Client thread. */
+	private void tellBattle(BattleData.View view, List<BattleData.FeedShot> shots, String before)
+	{
+		if (view.getMe() == null)
+		{
+			return;
+		}
+		int team = view.getMe().getTeamId();
+		String me = view.getMe().getRsn();
+		List<BattleData.FeedShot> told = new ArrayList<>();
+		for (BattleData.FeedShot shot : shots)
+		{
+			if (shot.isHit() || config.battleMisses())
+			{
+				told.add(shot);
+			}
+		}
+		boolean hidden = battleHidden();
+		boolean hit = false;
+		boolean mine = false;
+		boolean sunk = false;
+		for (BattleData.FeedShot shot : told.subList(Math.max(0, told.size() - BATTLE_BURST), told.size()))
+		{
+			int left = BattleMessages.left(view, shots, shot);
+			if (config.eventMessages())
+			{
+				chat(BattleMessages.line(shot, team, me, left));
+			}
+			if (battleOverlay != null && config.battlePopups() && !hidden)
+			{
+				battleOverlay.add(BattleMessages.popup(shot, team, me, left));
+			}
+			if (shot.getTeamId() == team && shot.isHit())
+			{
+				hit = true;
+				sunk |= shot.isSunk();
+				mine |= DropRecorder.sameRsn(shot.getRsn(), me);
+			}
+		}
+		if (hit && config.tileSound() && (mine || !config.tileSoundOnlyMine()))
+		{
+			playSound(TILE_SOUND, config.tileVolume());
+		}
+		if (sunk && !hidden)
+		{
+			fireworks();
+		}
+		String result = BattleMessages.resultLine(before, view);
+		if (result != null && config.eventMessages())
+		{
+			chat(result);
+		}
+	}
+
+	/** Fires a repeat drop at the square the member picked. Executor thread. */
+	private void fireAt(ClanData.Event event, long shotId, BattleData.Cell square)
+	{
+		ApiClient.AccountInfo who = account;
+		String address = apiAddress();
+		String key = who != null ? installKey(address, who) : null;
+		AsgardiansPanel target = panel;
+		if (target == null)
+		{
+			return;
+		}
+		if (key == null)
+		{
+			SwingUtilities.invokeLater(() -> target.battleFired(false));
+			return;
+		}
+		com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+		body.addProperty("row", square.getRow());
+		body.addProperty("col", square.getCol());
+		api.post(ApiClient.endpoint(address, "events/" + event.getId() + "/battleships/shots/" + shotId + "/target"), key, body,
+			com.google.gson.JsonObject.class, result ->
+			{
+				boolean ok = result.getStatus() >= 200 && result.getStatus() < 300;
+				battleLoaded = 0;
+				battlePolled = 0;
+				String reason = result.getStatus() == 0 ? "Couldn't reach the clan website."
+					: result.getError() != null && !result.getError().isEmpty() ? result.getError()
+					: "The clan website said no (" + result.getStatus() + ").";
+				SwingUtilities.invokeLater(() ->
+				{
+					target.battleFired(ok);
+					if (!ok)
+					{
+						javax.swing.JOptionPane.showMessageDialog(target, reason, "Shot not fired", javax.swing.JOptionPane.WARNING_MESSAGE);
+					}
+				});
+			});
+	}
+
 	/** The newest Santa Claws entry already turned into chat messages; -1 until the first page sets the starting point. */
 	private volatile long santaSeenId = -1;
 	/** The Santa Claws codeword while the event is live (the codeword overlay shows it), else null. */
@@ -4333,6 +4601,11 @@ public class AsgardiansPlugin extends Plugin
 			// The drop may count for Santa Claws: look again shortly, so "your drop hit…" comes quickly.
 			executor.schedule(this::fetchSanta, SANTA_AFTER_DROP_MILLIS, TimeUnit.MILLISECONDS);
 		}
+		if ("live".equals(battleStatus) && settings.getScreenshots().watched(record))
+		{
+			// A shot: send it now rather than with the next batch, once its screenshot has been taken.
+			executor.schedule(this::flush, SCREENSHOT_DELAY_MILLIS * 4, TimeUnit.MILLISECONDS);
+		}
 		boolean screenshot = wantsScreenshot && config.uploadScreenshots();
 		record.setScreenshot(screenshot);
 		record.awaitingScreenshot = screenshot;
@@ -4686,6 +4959,7 @@ public class AsgardiansPlugin extends Plugin
 				{
 					// A watched item probably counts for an event, so reload the boards soon to announce the submission.
 					executor.schedule(() -> refreshClan(true), WATCHED_REFRESH_SECONDS, TimeUnit.SECONDS);
+					battlePolled = 0;
 				}
 				if (queue.size() > 0)
 				{

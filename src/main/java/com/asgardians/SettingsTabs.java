@@ -82,6 +82,7 @@ final class SettingsTabs
 			Setting.scale("screenshotScale", "Screenshot size")), null),
 		new Group("Events and news", List.of(
 			new Setting("eventMessages", "Event messages in chat", true),
+			new Setting(BoardWindow.ON_TOP_KEY, "Pop-out board stays on top", false),
 			new Setting("tileSound", "Ding when my team completes a tile", true),
 			new Setting("tileSoundOnlyMine", "Only ding for my own tiles", false),
 			Setting.volume("tileVolume", "Tile ding volume", 75),

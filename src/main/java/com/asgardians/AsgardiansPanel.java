@@ -939,6 +939,21 @@ class AsgardiansPanel extends PluginPanel
 		}
 	}
 
+	/** "Ends in 2d 4h", "Starts in 3h" or "Finished". */
+	private String battleLine(ClanData.Event event)
+	{
+		boolean loaded = event.getId() != null && event.getId().equals(battleId) && battle != null;
+		if (event.isUpcoming())
+		{
+			return event.start() != null ? "Starts in " + ClanView.countdown(java.time.Instant.now(), event.start()) : "Coming up";
+		}
+		if (!event.isLive() || (loaded && battle.isOver()))
+		{
+			return "Finished";
+		}
+		return event.end() != null ? "Ends in " + ClanView.countdown(java.time.Instant.now(), event.end()) : "Battle on";
+	}
+
 	private void updateHeader()
 	{
 		if (page.equals(HOME))
@@ -955,6 +970,14 @@ class AsgardiansPanel extends PluginPanel
 				sub = tiles.get(EVENTS).line();
 				break;
 			case BINGO:
+				ClanView.EventView battleEvent = shownBattle();
+				if (battleEvent != null)
+				{
+					ClanData.Event b = battleEvent.getEvent();
+					title = b.getName() != null ? b.getName() : "Battleships";
+					sub = battleLine(b);
+					break;
+				}
 				ClanView.EventView ev = lastInput != null ? ClanTabs.bingoEvent(lastInput.getView(), eventId) : null;
 				title = ev != null && ev.getEvent().getName() != null ? ev.getEvent().getName() : "Bingo";
 				sub = ev != null && ev.getEvent().end() != null && lastInput != null
@@ -1139,7 +1162,12 @@ class AsgardiansPanel extends PluginPanel
 				: ClanTabs.periodLabel(period), QUIET);
 			tiles.get(NEWS).setLine(unread > 0 ? unread + " new" : "Up to date", unread > 0 ? HIGHLIGHT : QUIET);
 			ClanView.EventView bingo = ClanTabs.bingoEvent(lastInput.getView(), eventId);
-			if (bingo != null)
+			ClanView.EventView battleEvent = shownBattle();
+			if (battleEvent != null)
+			{
+				tiles.get(BINGO).setLine("Battleships · " + battleLine(battleEvent.getEvent()), HIGHLIGHT);
+			}
+			else if (bingo != null)
 			{
 				ClanData.Team team = bingo.getTeam();
 				Integer place = null;
@@ -1695,6 +1723,7 @@ class AsgardiansPanel extends PluginPanel
 		partyShown = panelOpen && PARTY.equals(page);
 		statsShown = panelOpen && (DROPS.equals(page) || PBS.equals(page));
 		membersShown = panelOpen && (MEMBERS.equals(page) || MEMBER.equals(page));
+		battleShown = panelOpen && BINGO.equals(page) && shownBattle() != null;
 	}
 
 	/** Redraws the Profile page's own sections. */
@@ -1873,13 +1902,218 @@ class AsgardiansPanel extends PluginPanel
 		});
 	}
 
+	private BattleData.View battle;
+	private String battleId;
+	private String battleError;
+	private String battleTab;
+	private BattleData.Cell battleSquare;
+	private Long battleAiming;
+	private Long battleFiring;
+	private BattleShooter battleShooter = (event, shotId, square) -> { };
+
+	/** Sends the square picked for a repeat drop. Called on the Swing thread. */
+	interface BattleShooter
+	{
+		void fire(ClanData.Event event, long shotId, BattleData.Cell square);
+	}
+
+	void setBattleShooter(BattleShooter shooter)
+	{
+		battleShooter = shooter;
+	}
+
+	/** The Battleships event as last loaded; {@code view} null keeps what was there and shows the error. */
+	void updateBattle(String id, BattleData.View view, String error)
+	{
+		if (view != null || !java.util.Objects.equals(id, battleId))
+		{
+			battle = view;
+		}
+		battleId = id;
+		battleError = error;
+		drawBattle();
+		updateTiles();
+		updateHeader();
+	}
+
+	/** The square was sent, or refused: either way the member can pick again. */
+	void battleFired(boolean ok)
+	{
+		battleFiring = null;
+		if (ok)
+		{
+			battleAiming = null;
+			battleSquare = null;
+		}
+		drawBattle();
+	}
+
+	/** The Battleships page is on screen, so it should stay fresh. Read off the Swing thread. */
+	private volatile boolean battleShown;
+
+	boolean battleShown()
+	{
+		return battleShown || popOutOpen;
+	}
+
+	/** The board is open in its own window, so it should stay fresh. Read off the Swing thread. */
+	boolean popOutOpen()
+	{
+		return popOutOpen;
+	}
+
+	/** The board's own window, made the first time it's opened. */
+	private BoardWindow popOut;
+	private volatile boolean popOutOpen;
+	/** The square looked at in the window, and whose waters it's in. Apart from the side panel's own pick. */
+	private Integer popOutTeam;
+	private BattleData.Cell popOutSquare;
+
+	private void openPopOut()
+	{
+		if (popOut == null)
+		{
+			popOut = new BoardWindow(settings, () -> popOutOpen = false);
+		}
+		popOutOpen = true;
+		drawPopOut();
+		popOut.open();
+	}
+
+	/** The plugin is stopping. Swing thread. */
+	void closePopOut()
+	{
+		if (popOutOpen)
+		{
+			popOutOpen = false;
+			popOut.close();
+		}
+	}
+
+	/** "Pop-out board stays on top" was changed in the plugin's settings. Swing thread. */
+	void popOutOnTopChanged()
+	{
+		if (popOut != null)
+		{
+			popOut.applyOnTop();
+			drawPopOut();
+		}
+	}
+
+	/** Draws the same board as the Bingo page, if the window is open. */
+	private void drawPopOut()
+	{
+		if (!popOutOpen || lastInput == null)
+		{
+			return;
+		}
+		javax.swing.JComponent controls = PanelParts.spread(null, PanelParts.link(popOut.onTop() ? "Stays on top: on" : "Stays on top: off", () ->
+		{
+			popOut.toggleOnTop();
+			drawPopOut();
+		}));
+		ClanView.EventView view = shownBattle();
+		if (view != null)
+		{
+			popOut.show(windowTitle(view), BoardWindow.battle(battleInput(view), new BattleTabs.Ui(battleTab, battleSquare, battleAiming),
+				popOutTeam, popOutSquare, battleActions, (team, square) ->
+				{
+					boolean same = team.equals(popOutTeam) && square.equals(popOutSquare);
+					popOutTeam = same ? null : team;
+					popOutSquare = same ? null : square;
+					drawPopOut();
+				}, controls));
+			return;
+		}
+		view = lastInput.getNotConnected() != null ? null : ClanTabs.bingoEvent(lastInput.getView(), eventId);
+		popOut.show(windowTitle(view), ClanTabs.bigBoard(lastInput, ui(), uiActions, controls));
+	}
+
+	private static String windowTitle(ClanView.EventView view)
+	{
+		return view != null && view.getEvent().getName() != null ? view.getEvent().getName() : "Asgardians board";
+	}
+
+	private BattleTabs.Input battleInput(ClanView.EventView view)
+	{
+		boolean loaded = view.getEvent().getId() != null && view.getEvent().getId().equals(battleId);
+		return new BattleTabs.Input(view.getEvent(), loaded ? battle : null, loaded ? battleError : null,
+			java.time.Instant.now(), lastInput.getAddress(), battleFiring);
+	}
+
+	private ClanView.EventView shownBattle()
+	{
+		return lastInput == null || lastInput.getNotConnected() != null ? null : ClanTabs.battleEvent(lastInput.getView(), eventId);
+	}
+
+	/** Draws the Battleships page when that's what the Bingo page should show; false when it isn't. */
+	private boolean drawBattle()
+	{
+		ClanView.EventView view = shownBattle();
+		if (view == null)
+		{
+			return false;
+		}
+		BattleTabs.Input in = battleInput(view);
+		keepingScroll(bingoTab, () -> ClanTabs.battle(bingoTab, view, lastInput, eventActions, uiActions, in,
+			new BattleTabs.Ui(battleTab, battleSquare, battleAiming), battleActions));
+		drawPopOut();
+		return true;
+	}
+
+	private final BattleTabs.Actions battleActions = new BattleTabs.Actions()
+	{
+		@Override
+		public void tab(String tab)
+		{
+			battleTab = tab;
+			battleSquare = null;
+			battleAiming = null;
+			drawBattle();
+		}
+
+		@Override
+		public void square(BattleData.Cell square)
+		{
+			battleSquare = square;
+			drawBattle();
+		}
+
+		@Override
+		public void aim(Long shotId)
+		{
+			battleAiming = shotId;
+			battleSquare = null;
+			battleTab = BattleTabs.ENEMY;
+			drawBattle();
+		}
+
+		@Override
+		public void fire(ClanData.Event event, long shotId, BattleData.Cell square)
+		{
+			battleFiring = shotId;
+			drawBattle();
+			battleShooter.fire(event, shotId, square);
+		}
+
+		@Override
+		public void popOut()
+		{
+			openPopOut();
+		}
+	};
+
 	/** Redraws Events, Bingo, Leaderboard and News. */
 	void updateClan(ClanTabs.Input input)
 	{
 		lastInput = input;
 		ClanTabs.Ui ui = ui();
 		keepingScroll(eventsTab, () -> ClanTabs.events(eventsTab, input, refreshClan, eventActions, ui, uiActions));
-		keepingScroll(bingoTab, () -> ClanTabs.bingo(bingoTab, input, eventActions, ui, uiActions));
+		if (!drawBattle())
+		{
+			keepingScroll(bingoTab, () -> ClanTabs.bingo(bingoTab, input, eventActions, ui, uiActions));
+			drawPopOut();
+		}
 		keepingScroll(leadersTab, () -> ClanTabs.leaderboards(leadersTab, input, refreshClan, ui, uiActions, kcPick.clone(), xpSkill));
 		keepingScroll(newsTab, () -> ClanTabs.news(newsTab, input, refreshClan, new java.util.HashSet<>(openNews), id ->
 		{
@@ -1976,6 +2210,12 @@ class AsgardiansPanel extends PluginPanel
 		{
 			tileId = id;
 			redraw();
+		}
+
+		@Override
+		public void popOut()
+		{
+			openPopOut();
 		}
 
 		@Override
