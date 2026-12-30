@@ -2,8 +2,10 @@ package com.asgardians;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import net.runelite.client.util.Text;
 import org.junit.Test;
 
 public class ChatParsersTest
@@ -62,5 +64,29 @@ public class ChatParsersTest
 		assertEquals("Heron", pet.getPetName());
 
 		assertNull(ChatParsers.clanPet("Str4tty received a drop: Twisted bow (1,400,000,000 coins)."));
+	}
+
+	/** Since November 2026 the pronoun and the numbers are tags, which are gone by the time the message is read. */
+	@Test
+	public void clanPetBroadcastWithTags()
+	{
+		assertClanPet("Str4tty", "Dom", "<img=2><int_p1=0>Str4tty has a funny feeling like <switch,int_p1,he's,she's,they're>"
+			+ " being followed: Dom at <int_0=5107><int_0:spacer> levels from Doom of Mokhaiotl.");
+		assertClanPet("Im CoffeeMan", "Skotos", "<img=2> <int_p1=1>Im CoffeeMan feels something weird sneaking into"
+			+ " <switch,int_p1,his,her,their> backpack: <int_0=13>Skotos at <int_0:spacer> killcount from Skotizo.");
+		assertClanPet("Str4tty", "Chompy chick", "Str4tty has a funny feeling like <switch,int_p1,he,she,they>"
+			+ " would have been followed: Chompy chick at 4,001 kills.");
+		assertClanPet("Str4tty", "Abyssal orphan", "Str4tty feels like <switch,int_p1,he's,she's,they've>"
+			+ " acquired something special: Abyssal orphan");
+		assertClanPet("Str4tty", "Huberte", "Str4tty has a funny feeling like <switch,int_p1,he's,she's,they're>"
+			+ " being followed: Huberte from Hueycoatl.");
+	}
+
+	private static void assertClanPet(String rsn, String petName, String raw)
+	{
+		ChatParsers.ClanPet pet = ChatParsers.clanPet(Text.removeTags(raw));
+		assertNotNull(raw, pet);
+		assertEquals(rsn, pet.getRsn());
+		assertEquals(petName, pet.getPetName());
 	}
 }

@@ -25,9 +25,15 @@ final class ChatParsers
 	/** "You pick the guard's pocket." The same pattern RuneLite's Loot Tracker uses. */
 	private static final Pattern PICKPOCKET = Pattern.compile("^You pick (?:the )?.+'s? pocket.*");
 	private static final Pattern NEW_CLOG =Pattern.compile("^New item added to your collection log: (.+?)\\.?$");
-	/** "Rsn has a funny feeling like he's being followed: Vorki at 1,234 killcount." */
+	/**
+	 * "Rsn has a funny feeling like he's being followed: Vorki at 1,234 killcount from Vorkath." The game sends the
+	 * pronoun as a tag ({@code <switch,int_p1,he's,she's,they're>}), so once tags are removed it is missing. The count
+	 * and "from …" aren't always there.
+	 */
 	private static final Pattern CLAN_PET = Pattern.compile(
-		"^(.+?) (?:has a funny feeling like .+? (?:being followed|have been followed)|feels something weird sneaking into .+? backpack|feels like .+? acquired something special): (.+?)(?: at .*)?\\.?$");
+		"^(.+?) (?:has a funny feeling like (?:.+? )?(?:being followed|have been followed)"
+			+ "|feels something weird sneaking into (?:.+? )?backpack"
+			+ "|feels like (?:.+? )?acquired something special): (.+?)(?: (?:at|from) .*)?\\.?$");
 
 	/** "12:41.40", "1:02:03" or "0:58". */
 	private static final Pattern RUN_TIME = Pattern.compile("(?:(\\d+):)?(\\d{1,2}):(\\d{2})(?:\\.(\\d+))?");
@@ -187,10 +193,10 @@ final class ChatParsers
 		return null;
 	}
 
-	/** The clan broadcast that follows a pet, which names the pet. */
+	/** The clan broadcast that follows a pet, which names the pet. Tags must be removed first. */
 	static ClanPet clanPet(String message)
 	{
-		Matcher m = CLAN_PET.matcher(message);
+		Matcher m = CLAN_PET.matcher(message.trim().replaceAll(" {2,}", " "));
 		return m.matches() ? new ClanPet(m.group(1), m.group(2)) : null;
 	}
 }
