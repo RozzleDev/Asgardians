@@ -2206,9 +2206,8 @@ public class AsgardiansPlugin extends Plugin
 			replaceLine(node, AsgCommands.personal(word, sender, (ClanData.Me) cached[1]));
 			return;
 		}
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		if (key == null)
 		{
 			return;
@@ -2503,9 +2502,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Sends a group action; the reply is the new group list. Errors are shown in a dialog. */
 	private void groupAction(String path, com.google.gson.JsonObject body, String failTitle, Runnable onSuccess)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		if (key == null || groupBusy)
 		{
 			return;
@@ -2619,9 +2617,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Swing thread: sends which tile a drop that fits several should count for, then reloads the board. */
 	private void chooseTile(ClanData.Event event, ClanData.Drop drop, ClanData.TileOption tile)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		String busyKey = ClanTabs.dropBusyKey(drop);
 		if (key == null || !signupsBusy.add(busyKey))
 		{
@@ -2662,9 +2659,8 @@ public class AsgardiansPlugin extends Plugin
 
 	private void loadSignups(ClanData.Event event)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		if (key == null)
 		{
 			return;
@@ -2917,9 +2913,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Tells the website what the member is doing, when it changed or a minute has passed. Executor thread. */
 	private void sendActivity()
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		long now = System.currentTimeMillis();
 		if (key == null || !sharing || (activityUnsupported && now < activityUnsupportedUntil))
 		{
@@ -3030,9 +3025,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Keeps up with the Battleships event, if there is one. Executor thread. */
 	private void battleTick()
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		ClanView.EventView battle = clanView.battle();
 		AsgardiansPanel shown = panel;
 		if (key == null || !sharing || battle == null || shown == null)
@@ -3199,9 +3193,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Fires a repeat drop at the square the member picked. Executor thread. */
 	private void fireAt(ClanData.Event event, long shotId, BattleData.Cell square)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (target == null)
 		{
@@ -3297,9 +3290,8 @@ public class AsgardiansPlugin extends Plugin
 	 */
 	private void staffNotes(String rsn, String text, String deleteId)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (target == null)
 		{
@@ -3343,9 +3335,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Loads a clanmate's profile for the panel. Executor thread. */
 	private void fetchProfile(String rsn)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (key == null || !sharing || target == null)
 		{
@@ -3520,9 +3511,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Members due a rank up, for staff. Executor thread. */
 	private void fetchRankUps()
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (target == null)
 		{
@@ -3550,9 +3540,8 @@ public class AsgardiansPlugin extends Plugin
 	/** Staff set the message of the day (empty clears it) or post to News. Executor thread. */
 	private void staffPost(String which, com.google.gson.JsonObject body)
 	{
-		ApiClient.AccountInfo who = account;
 		String address = apiAddress();
-		String key = who != null ? installKey(address, who) : null;
+		String key = accountKey(address);
 		AsgardiansPanel target = panel;
 		if (target == null)
 		{
@@ -4457,6 +4446,13 @@ public class AsgardiansPlugin extends Plugin
 	private String installKey(String address, ApiClient.AccountInfo who)
 	{
 		return configManager.getConfiguration(AsgardiansConfig.GROUP, installKeyName(address, who.getHash()));
+	}
+
+	/** The logged-in account's install key, or null when logged out or not registered yet. */
+	private String accountKey(String address)
+	{
+		ApiClient.AccountInfo who = account;
+		return who != null ? installKey(address, who) : null;
 	}
 
 	private void ensureRegistered()
