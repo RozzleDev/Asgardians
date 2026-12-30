@@ -1967,6 +1967,16 @@ class AsgardiansPanel extends PluginPanel
 		}
 	}
 
+	/** "Pop-out board stays on top" was changed in the plugin's settings. Swing thread. */
+	void popOutOnTopChanged()
+	{
+		if (popOut != null)
+		{
+			popOut.applyOnTop();
+			drawPopOut();
+		}
+	}
+
 	/** Draws the same board as the Bingo page, if the window is open. */
 	private void drawPopOut()
 	{

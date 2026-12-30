@@ -828,6 +828,14 @@ public class AsgardiansPlugin extends Plugin
 		{
 			clientThread.invokeLater(this::drawClanMap);
 		}
+		if (BoardWindow.ON_TOP_KEY.equals(event.getKey()))
+		{
+			AsgardiansPanel target = panel;
+			if (target != null)
+			{
+				SwingUtilities.invokeLater(target::popOutOnTopChanged);
+			}
+		}
 		if ("shareActivity".equals(event.getKey()) || "shareLocation".equals(event.getKey()))
 		{
 			executor.execute(this::sendActivity);

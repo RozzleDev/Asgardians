@@ -491,4 +491,47 @@ public class BattleTest
 			assertEquals(e == battle, after.completedTiles(before, "Clo").isEmpty());
 		}
 	}
+
+	@Test
+	public void boardWindowStaysOnTopOnlyOnceTurnedOn()
+	{
+		org.junit.Assume.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+		java.util.Map<String, String> saved = new java.util.HashMap<>();
+		AsgardiansPanel.Settings settings = new AsgardiansPanel.Settings()
+		{
+			@Override
+			public String get(String key)
+			{
+				return saved.get(key);
+			}
+
+			@Override
+			public void set(String key, String value)
+			{
+				saved.put(key, value);
+			}
+		};
+		BoardWindow window = new BoardWindow(settings, () -> { });
+		assertFalse(window.isOnTop());
+		window.toggleOnTop();
+		assertTrue(window.isOnTop());
+		window.close();
+
+		// The choice is remembered the next time it opens, and can be turned off again.
+		window = new BoardWindow(settings, () -> { });
+		assertTrue(window.isOnTop());
+		window.toggleOnTop();
+		assertFalse(window.isOnTop());
+
+		// Changed in the plugin's settings instead, while the window is there.
+		saved.put(BoardWindow.ON_TOP_KEY, "true");
+		window.applyOnTop();
+		assertTrue(window.isOnTop());
+		window.close();
+
+		// Off by default in the settings too.
+		assertFalse(new AsgardiansConfig()
+		{
+		}.boardWindowOnTop());
+	}
 }

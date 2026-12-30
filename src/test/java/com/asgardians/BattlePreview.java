@@ -156,7 +156,7 @@ public class BattlePreview
 				public void square(BattleData.Cell square) { }
 				public void aim(Long shotId) { }
 				public void fire(ClanData.Event event, long shotId, BattleData.Cell square) { }
-			}, (t, c) -> { }, PanelParts.spread(null, PanelParts.link("Stays on top: on", () -> { }))), new File(dir, name + "-window-" + size[0] + ".png"));
+			}, (t, c) -> { }, PanelParts.spread(null, PanelParts.link("Stays on top: off", () -> { }))), new File(dir, name + "-window-" + size[0] + ".png"));
 		}
 		StringBuilder tiles = new StringBuilder();
 		for (int i = 0; i < 25; i++)
@@ -178,7 +178,7 @@ public class BattlePreview
 				public void team(String eventId, String teamId) { }
 				public void period(String period) { }
 				public void fold(String title) { }
-			}, PanelParts.spread(null, PanelParts.link("Stays on top: on", () -> { }))), new File(dir, "bingo-window.png"));
+			}, PanelParts.spread(null, PanelParts.link("Stays on top: off", () -> { }))), new File(dir, "bingo-window.png"));
 		for (String tab : new String[]{"Ours", "Ships", "Log"})
 		{
 			click(panel, tab);

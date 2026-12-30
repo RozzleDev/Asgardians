@@ -31,7 +31,8 @@ import javax.swing.border.EmptyBorder;
 final class BoardWindow
 {
 	private static final String BOUNDS_KEY = "boardWindow";
-	private static final String ON_TOP_KEY = "boardWindowOnTop";
+	/** Also in the plugin's settings: {@link AsgardiansConfig#boardWindowOnTop}. */
+	static final String ON_TOP_KEY = "boardWindowOnTop";
 	private static final int SIDE = 225;
 	private static final int GAP = 12;
 	private static final Dimension SIZE = new Dimension(1280, 600);
@@ -94,15 +95,27 @@ final class BoardWindow
 		body.repaint();
 	}
 
+	/** Off until the member turns it on, like other Plugin Hub pop-outs. */
 	boolean onTop()
 	{
-		return !"false".equals(settings.get(ON_TOP_KEY));
+		return "true".equals(settings.get(ON_TOP_KEY));
 	}
 
 	void toggleOnTop()
 	{
 		settings.set(ON_TOP_KEY, String.valueOf(!onTop()));
+		applyOnTop();
+	}
+
+	/** Follows the setting, which can also be changed in the plugin's settings while the window is open. */
+	void applyOnTop()
+	{
 		frame.setAlwaysOnTop(onTop());
+	}
+
+	boolean isOnTop()
+	{
+		return frame.isAlwaysOnTop();
 	}
 
 	private void save()

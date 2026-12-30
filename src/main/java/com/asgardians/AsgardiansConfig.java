@@ -254,6 +254,18 @@ public interface AsgardiansConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = BoardWindow.ON_TOP_KEY,
+		name = "Pop-out board stays on top",
+		description = "Keep the pop-out bingo or Battleships board above your other windows. The link in that window changes this too.",
+		section = eventsSection,
+		position = 1
+	)
+	default boolean boardWindowOnTop()
+	{
+		return false;
+	}
+
+	@ConfigItem(
 		keyName = "battlePopups",
 		name = "Battleships popups",
 		description = "Act out each shot on screen while your team is in a Battleships event: hits, misses and sunk ships, both ways. Only players in the event see them. The ding and fireworks settings below also cover your team's hits.",
