@@ -594,7 +594,7 @@ public class AsgardiansPlugin extends Plugin
 				answerReadyCheck(ready);
 			}
 		});
-		panel.setBattleShooter((event, shotId, square) -> executor.execute(() -> fireAt(event, shotId, square)));
+		panel.setBattleShooter((event, what, square) -> executor.execute(() -> sendSquare(event, what, square)));
 		panel.setStaffActions(rsn -> executor.execute(() -> staffNotes(rsn, null, null)), new StaffTabs.Actions()
 		{
 			@Override
@@ -3017,6 +3017,8 @@ public class AsgardiansPlugin extends Plugin
 	private volatile long battleCursor = -1;
 	/** The battle's status when last checked, or null when there's none. */
 	private volatile String battleStatus;
+	/** The same for what the extras did; null until known, or when the website has none. */
+	private volatile Long battleExtras;
 	private volatile String battleEventId;
 	/** When the feed was last asked, and the whole page last loaded. */
 	private volatile long battlePolled;
@@ -3039,6 +3041,7 @@ public class AsgardiansPlugin extends Plugin
 		{
 			battleEventId = id;
 			battleCursor = -1;
+			battleExtras = null;
 			battleStatus = null;
 			battleLoaded = 0;
 			battlePolled = 0;
@@ -3064,7 +3067,13 @@ public class AsgardiansPlugin extends Plugin
 	{
 		long after = battleCursor;
 		okhttp3.HttpUrl url = ApiClient.endpoint(address, "events/" + event.getId() + "/battleships/shots");
-		api.get(after < 0 ? url : url.newBuilder().addQueryParameter("after", String.valueOf(after)).build(), key, BattleData.Feed.class, result ->
+		Long extras = battleExtras;
+		if (after >= 0)
+		{
+			url = url.newBuilder().addQueryParameter("after", String.valueOf(after)).build();
+			url = extras == null ? url : url.newBuilder().addQueryParameter("extrasAfter", String.valueOf(extras)).build();
+		}
+		api.get(url, key, BattleData.Feed.class, result ->
 		{
 			if (!result.ok() || result.getBody() == null)
 			{
@@ -3073,7 +3082,7 @@ public class AsgardiansPlugin extends Plugin
 			}
 			BattleData.Feed feed = result.getBody();
 			boolean stale = System.currentTimeMillis() - battleLoaded >= BATTLE_IDLE_MILLIS;
-			if (ClanView.orEmpty(feed.getShots()).isEmpty() && java.util.Objects.equals(feed.getStatus(), battleStatus) && !stale
+			if (feed.isEmpty() && java.util.Objects.equals(feed.getStatus(), battleStatus) && !stale
 				&& !(panel != null && panel.battleShown() && System.currentTimeMillis() - battleLoaded >= BATTLE_SHOWN_MILLIS))
 			{
 				battlePolling.set(false);
@@ -3111,12 +3120,14 @@ public class AsgardiansPlugin extends Plugin
 			if (feed != null)
 			{
 				battleCursor = feed.getCursor();
+				battleExtras = feed.getExtrasCursor();
 			}
 			clientThread.invokeLater(() ->
 			{
 				if (client.getGameState() == GameState.LOGGED_IN || client.getGameState() == GameState.LOADING)
 				{
-					tellBattle(view, feed == null || first ? List.of() : ClanView.orEmpty(feed.getShots()), before);
+					boolean quiet = feed == null || first;
+					tellBattle(view, quiet ? List.of() : ClanView.orEmpty(feed.getShots()), quiet ? List.of() : ClanView.orEmpty(feed.getExtras()), before);
 				}
 			});
 		});
@@ -3136,8 +3147,8 @@ public class AsgardiansPlugin extends Plugin
 			&& RiskyAreas.contains(WorldPoint.fromLocalInstance(client, local.getLocalLocation()).getRegionID());
 	}
 
-	/** Chat lines, popups, the ding and the fireworks for new shots, for members on one of the teams only. Client thread. */
-	private void tellBattle(BattleData.View view, List<BattleData.FeedShot> shots, String before)
+	/** Chat lines, popups, the ding and the fireworks for new shots and what the extras did, for members on one of the teams only. Client thread. */
+	private void tellBattle(BattleData.View view, List<BattleData.FeedShot> shots, List<BattleData.Extra> extras, String before)
 	{
 		if (view.getMe() == null)
 		{
@@ -3145,30 +3156,23 @@ public class AsgardiansPlugin extends Plugin
 		}
 		int team = view.getMe().getTeamId();
 		String me = view.getMe().getRsn();
-		List<BattleData.FeedShot> told = new ArrayList<>();
-		for (BattleData.FeedShot shot : shots)
-		{
-			if (shot.isHit() || config.battleMisses())
-			{
-				told.add(shot);
-			}
-		}
+		List<BattleMessages.News> told = BattleMessages.news(view, shots, extras, config.battleMisses());
 		boolean hidden = battleHidden();
 		boolean hit = false;
 		boolean mine = false;
 		boolean sunk = false;
-		for (BattleData.FeedShot shot : told.subList(Math.max(0, told.size() - BATTLE_BURST), told.size()))
+		for (BattleMessages.News news : told.subList(Math.max(0, told.size() - BATTLE_BURST), told.size()))
 		{
-			int left = BattleMessages.left(view, shots, shot);
-			if (config.eventMessages())
+			if (news.getLine() != null && config.eventMessages())
 			{
-				chat(BattleMessages.line(shot, team, me, left));
+				chat(news.getLine());
 			}
 			if (battleOverlay != null && config.battlePopups() && !hidden)
 			{
-				battleOverlay.add(BattleMessages.popup(shot, team, me, left));
+				battleOverlay.add(news.getPopup());
 			}
-			if (shot.getTeamId() == team && shot.isHit())
+			BattleData.FeedShot shot = news.getShot();
+			if (shot != null && shot.getTeamId() == team && shot.isHit())
 			{
 				hit = true;
 				sunk |= shot.isSunk();
@@ -3190,8 +3194,8 @@ public class AsgardiansPlugin extends Plugin
 		}
 	}
 
-	/** Fires a repeat drop at the square the member picked. Executor thread. */
-	private void fireAt(ClanData.Event event, long shotId, BattleData.Cell square)
+	/** Fires a repeat drop at the square the member picked, or uses a Spyglass or repair kit there. Executor thread. */
+	private void sendSquare(ClanData.Event event, String what, BattleData.Cell square)
 	{
 		String address = apiAddress();
 		String key = accountKey(address);
@@ -3208,7 +3212,7 @@ public class AsgardiansPlugin extends Plugin
 		com.google.gson.JsonObject body = new com.google.gson.JsonObject();
 		body.addProperty("row", square.getRow());
 		body.addProperty("col", square.getCol());
-		api.post(ApiClient.endpoint(address, "events/" + event.getId() + "/battleships/shots/" + shotId + "/target"), key, body,
+		api.post(ApiClient.endpoint(address, "events/" + event.getId() + "/battleships/" + what), key, body,
 			com.google.gson.JsonObject.class, result ->
 			{
 				boolean ok = result.getStatus() >= 200 && result.getStatus() < 300;
@@ -3222,7 +3226,7 @@ public class AsgardiansPlugin extends Plugin
 					target.battleFired(ok);
 					if (!ok)
 					{
-						javax.swing.JOptionPane.showMessageDialog(target, reason, "Shot not fired", javax.swing.JOptionPane.WARNING_MESSAGE);
+						javax.swing.JOptionPane.showMessageDialog(target, reason, BattleTabs.SPYGLASS.equals(what) ? "Spyglass not used" : BattleTabs.REPAIR.equals(what) ? "Nothing repaired" : "Shot not fired", javax.swing.JOptionPane.WARNING_MESSAGE);
 					}
 				});
 			});

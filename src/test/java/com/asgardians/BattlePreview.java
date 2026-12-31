@@ -73,22 +73,20 @@ public class BattlePreview
 	/** Every shot's popup, at a few moments from the cannonball flying to the end. */
 	private static void popups(File dir, String name, BattleData.View view, BattleData.Feed feed) throws IOException
 	{
-		if (view.getMe() == null || feed.getShots().isEmpty())
+		if (view.getMe() == null || feed.isEmpty())
 		{
 			return;
 		}
-		int team = view.getMe().getTeamId();
+		List<BattleMessages.News> all = BattleMessages.news(view, ClanView.orEmpty(feed.getShots()), ClanView.orEmpty(feed.getExtras()), true);
 		int[] times = {500, 1150, 2100, 3200, 4800, 6500};
-		BufferedImage img = new BufferedImage(times.length * 260, feed.getShots().size() * 84, BufferedImage.TYPE_INT_RGB);
+		BufferedImage img = new BufferedImage(times.length * 260, all.size() * 84, BufferedImage.TYPE_INT_RGB);
 		Graphics2D g = img.createGraphics();
 		g.setColor(new Color(0x4A, 0x5A, 0x30));
 		g.fillRect(0, 0, img.getWidth(), img.getHeight());
-		for (int row = 0; row < feed.getShots().size(); row++)
+		for (int row = 0; row < all.size(); row++)
 		{
-			BattleData.FeedShot shot = feed.getShots().get(row);
-			int left = BattleMessages.left(view, feed.getShots(), shot);
-			System.out.println(BattleMessages.line(shot, team, view.getMe().getRsn(), left));
-			BattleMessages.Popup popup = BattleMessages.popup(shot, team, view.getMe().getRsn(), left);
+			System.out.println(all.get(row).getLine());
+			BattleMessages.Popup popup = all.get(row).getPopup();
 			for (int col = 0; col < times.length; col++)
 			{
 				if (times[col] < BattleOverlay.duration(popup.getKind()))

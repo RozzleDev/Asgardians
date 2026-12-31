@@ -1716,12 +1716,12 @@ class AsgardiansPanel extends PluginPanel
 	private BattleData.Cell battleSquare;
 	private Long battleAiming;
 	private Long battleFiring;
-	private BattleShooter battleShooter = (event, shotId, square) -> { };
+	private BattleShooter battleShooter = (event, what, square) -> { };
 
-	/** Sends the square picked for a repeat drop. Called on the Swing thread. */
+	/** Sends the square picked for a repeat drop ("shots/9/target"), a Spyglass or a repair kit. Called on the Swing thread. */
 	interface BattleShooter
 	{
-		void fire(ClanData.Event event, long shotId, BattleData.Cell square);
+		void send(ClanData.Event event, String what, BattleData.Cell square);
 	}
 
 	void setBattleShooter(BattleShooter shooter)
@@ -1900,7 +1900,15 @@ class AsgardiansPanel extends PluginPanel
 		{
 			battleFiring = shotId;
 			drawBattle();
-			battleShooter.fire(event, shotId, square);
+			battleShooter.send(event, "shots/" + shotId + "/target", square);
+		}
+
+		@Override
+		public void use(ClanData.Event event, String what, BattleData.Cell square)
+		{
+			battleFiring = 0L;
+			drawBattle();
+			battleShooter.send(event, what, square);
 		}
 
 		@Override

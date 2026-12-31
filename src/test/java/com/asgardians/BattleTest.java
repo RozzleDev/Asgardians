@@ -191,6 +191,15 @@ public class BattleTest
 				}
 			}
 		}
+		for (String kind : new String[]{"fog", "barrel", "blocked", "held", "kit", "repair", "glass", "spy"})
+		{
+			BattleMessages.Popup popup = BattleMessages.popup(extra(kind, 1, BLOCKS), 1);
+			for (long t = 0; t <= BattleOverlay.duration(popup.getKind()); t += 100)
+			{
+				Dimension size = BattleOverlay.paint(g, popup, t, solid);
+				assertTrue(kind + size, size.width <= 240 && size.height <= 80);
+			}
+		}
 		g.dispose();
 	}
 
@@ -241,6 +250,161 @@ public class BattleTest
 		{
 			done.add("fire " + shotId + " " + square.square());
 		}
+
+		@Override
+		public void use(ClanData.Event event, String what, BattleData.Cell square)
+		{
+			done.add(what + " " + square.square());
+		}
+	}
+
+	// ---- the extras ----
+
+	private static final String SEA = "\"rules\":{\"kit\":true,\"glass\":true,\"glassMax\":3,\"blockedDrop\":\"again\"},"
+		+ "\"fog\":{\"cells\":[{\"row\":3,\"col\":0},{\"row\":3,\"col\":1}],\"movesAt\":\"2026-12-30T00:30:00Z\"},"
+		+ "\"me\":{\"teamId\":1,\"rsn\":\"Clo\",\"waiting\":[{\"id\":9,\"item\":\"Dragon claws\",\"canAim\":true}],\"spyglasses\":1,\"spyglassesEarned\":2,\"canSpy\":true,\"repairKits\":1,\"canRepair\":true}";
+
+	private static BattleData.View sea()
+	{
+		BattleData.View view = view("live", SEA);
+		BattleData.Board enemy = view.board(2);
+		enemy.setBlocked(List.of(GSON.fromJson("{\"row\":1,\"col\":0,\"until\":\"2026-12-30T08:00:00Z\"}", BattleData.Blocked.class)));
+		enemy.setChecked(List.of(GSON.fromJson("{\"row\":1,\"col\":1,\"ship\":true}", BattleData.Checked.class)));
+		BattleData.Shot drifted = enemy.getShots().get(2);
+		drifted.setAim(new BattleData.Cell(2, 2));
+		drifted.setStillOpen(true);
+		drifted.setRsn("Freya");
+		view.board(1).setHidden(List.of(GSON.fromJson("{\"kind\":\"kit\",\"row\":0,\"col\":3}", BattleData.Hidden.class)));
+		return view;
+	}
+
+	private static BattleData.Extra extra(String kind, int team, String more)
+	{
+		return GSON.fromJson("{\"id\":1,\"kind\":\"" + kind + "\",\"teamId\":" + team + ",\"square\":\"C3\",\"at\":\"2026-12-29T20:00:00Z\",\"title\":\"Title.\",\"text\":\"Text.\""
+			+ (more != null ? "," + more : "") + "}", BattleData.Extra.class);
+	}
+
+	private static final String BLOCKS = "\"shotId\":7,\"until\":\"2026-12-30T08:00:00Z\",\"cells\":[{\"row\":5,\"col\":6},{\"row\":6,\"col\":7}]";
+
+	@Test
+	public void aDriftedShotSaysWhatIsDoneAndWhatIsStillOpen()
+	{
+		BattleData.FeedShot s = shot(1, 1, true, false, null);
+		s.setTile("Bandos chestplate");
+		s.setAimSquare("F7");
+		s.setLandedTile("Bandos godsword");
+		s.setStillOpen(true);
+		assertEquals("Battleships: HIT! Freya's Elder maul hit a ship at C4. It was for F7, but drifted in the fog. Bandos godsword is done. "
+			+ "Bandos chestplate is still open.", line(s, 2));
+		BattleMessages.Popup popup = BattleMessages.popup(s, 1, "Clo", 2);
+		assertEquals("Drifted: HIT!", popup.getTitle());
+		assertEquals(List.of("Bandos godsword is done. Bandos chestplate is still open"), popup.getLines());
+		assertFalse("the enemy isn't told what we still need", BattleMessages.line(s, 2, "Loki", 2).contains("open"));
+		assertEquals("We've been hit!", BattleMessages.popup(s, 2, "Loki", 2).getTitle());
+	}
+
+	@Test
+	public void whatTheExtrasDoIsToldFromTheMembersOwnSide()
+	{
+		assertEquals(List.of("G6 and H7 are blocked for 12 hours"), BattleMessages.popup(extra("barrel", 1, BLOCKS), 1).getLines());
+		assertEquals("They hit our barrel!", BattleMessages.popup(extra("barrel", 2, BLOCKS), 1).getTitle());
+		assertEquals(List.of("They can't fire at G6 and H7 for 12 hours"), BattleMessages.popup(extra("barrel", 2, BLOCKS), 1).getLines());
+		assertEquals(List.of("Your captain can repair one hit square"), BattleMessages.popup(extra("kit", 1, null), 1).getLines());
+		assertEquals(List.of("Do Dragon claws again to hit C3"), BattleMessages.popup(extra("repair", 2, "\"tile\":\"Dragon claws\""), 1).getLines());
+		assertEquals(List.of("Dragon boots was buried treasure"), BattleMessages.popup(extra("glass", 1, "\"tile\":\"Dragon boots\""), 1).getLines());
+		assertEquals(List.of("Clo got a pet"), BattleMessages.popup(extra("glass", 1, "\"rsn\":\"Clo\""), 1).getLines());
+		assertEquals(List.of("Dragon pickaxe will hit it"), BattleMessages.popup(extra("spy", 1, "\"tile\":\"Dragon pickaxe\",\"found\":true"), 1).getLines());
+		assertEquals(List.of("C3 is closed. Do Dragon boots again once it opens"), BattleMessages.popup(extra("blocked", 1, "\"tile\":\"Dragon boots\""), 1).getLines());
+		assertEquals(List.of("The shot fires when C3 opens"), BattleMessages.popup(extra("held", 1, null), 1).getLines());
+		assertEquals(List.of("They checked C3"), BattleMessages.popup(extra("spy", 2, null), 1).getLines());
+		assertEquals(List.of("2 squares around G6, for up to 12 hours"), BattleMessages.popup(extra("fog", 0, BLOCKS), 1).getLines());
+	}
+
+	@Test
+	public void aShotThatFindsABarrelIsToldOnceAndTheFogOnlyPopsUp()
+	{
+		BattleData.View view = sea();
+		BattleData.FeedShot miss = shot(7, 1, false, false, null);
+		miss.setAt("2026-12-29T20:00:00Z");
+		BattleData.FeedShot plain = shot(8, 1, false, false, null);
+		plain.setAt("2026-12-29T20:00:05Z");
+		List<BattleData.Extra> extras = List.of(extra("barrel", 1, BLOCKS), extra("fog", 0, "\"cells\":[]"));
+		List<BattleMessages.News> all = BattleMessages.news(view, List.of(miss, plain), extras, true);
+		assertEquals(3, all.size());
+		assertEquals("Battleships: Title. Text.", all.get(0).getLine());
+		assertEquals(miss, all.get(0).getShot());
+		assertNull("the fog isn't worth a chat message", all.get(1).getLine());
+		assertEquals("in the order it happened", plain, all.get(2).getShot());
+		assertEquals("with misses off a barrel still counts as news", 2, BattleMessages.news(view, List.of(miss, plain), extras, false).size());
+		assertEquals("a find whose shot came in an earlier batch", 2, BattleMessages.news(view, List.of(), extras, true).size());
+	}
+
+	@Test
+	public void thePanelShowsTheSeaAndWhatTheTeamHas()
+	{
+		BattleData.View view = sea();
+		Picked picked = new Picked();
+		String top = text(draw(view, null, null, null, picked));
+		for (String s : new String[]{"Fog moves in", "1 (2 of 3 earned)", "Repair kits | 1", "Blocked squares | A2", "or to use a Spyglass"})
+		{
+			assertTrue(s + " in " + top, top.contains(s));
+		}
+		assertTrue(text(draw(view, null, new BattleData.Cell(1, 0), null, picked)).contains("Blocked for 12h | A drop now doesn't count"));
+		assertTrue(text(draw(view, null, new BattleData.Cell(3, 0), null, picked)).contains("In the fog"));
+		assertTrue(text(draw(view, null, new BattleData.Cell(2, 2), null, picked)).contains("Still open. Freya got this, but the shot drifted to D4"));
+		assertTrue(text(draw(view, null, new BattleData.Cell(3, 3), null, picked)).contains("Aimed at C3, it drifted"));
+		assertTrue(text(draw(view, BattleTabs.OURS, new BattleData.Cell(0, 3), null, picked)).contains("We hid a repair kit here"));
+		assertTrue(text(draw(view("live", String.format(ME, "")), null, null, null, picked)).contains("Click a square to see its tile."));
+		assertFalse("nothing of this on an event without extras", text(draw(view("live", String.format(ME, "")), null, null, null, picked)).contains("Spyglass"));
+	}
+
+	@Test
+	public void captainsUseASpyglassOrRepairKitOnASquare()
+	{
+		BattleData.View view = sea();
+		Picked picked = new Picked();
+		button(draw(view, null, new BattleData.Cell(2, 2), null, picked), "Use a Spyglass on C3").doClick();
+		button(draw(view, BattleTabs.OURS, new BattleData.Cell(1, 1), null, picked), "Repair B2").doClick();
+		assertEquals(List.of("spyglass C3", "repair B2"), picked.done);
+		assertNull("already checked", button(draw(view, null, new BattleData.Cell(1, 1), null, picked), "Use a Spyglass on B2"));
+		assertNull("already hit", button(draw(view, null, new BattleData.Cell(0, 0), null, picked), "Use a Spyglass on A1"));
+		assertNull("that square isn't hit", button(draw(view, BattleTabs.OURS, new BattleData.Cell(1, 2), null, picked), "Repair C2"));
+		assertNull("a blocked square can't be aimed at", button(draw(view, null, new BattleData.Cell(1, 0), 9L, picked), "Fire at A2"));
+		view.getMe().setCanSpy(false);
+		view.getMe().setCanRepair(false);
+		assertNull(button(draw(view, null, new BattleData.Cell(2, 2), null, picked), "Use a Spyglass on C3"));
+		assertNull(button(draw(view, BattleTabs.OURS, new BattleData.Cell(1, 1), null, picked), "Repair B2"));
+	}
+
+	@Test
+	public void theLogTellsAFindOnceAndDrawsEverySize()
+	{
+		BattleData.View view = sea();
+		view.board(2).getShots().get(2).setFound("barrel");
+		BattleData.Extra barrel = extra("barrel", 1, BLOCKS);
+		barrel.setShotId(3L);
+		view.setExtras(List.of(barrel, extra("fog", 0, null)));
+		String log = text(draw(view, BattleTabs.LOG, null, null, new Picked()));
+		assertTrue(log, log.contains("Title.") && !log.contains("Missed"));
+		for (int width : new int[]{210, 420, 900})
+		{
+			for (int team : new int[]{1, 2})
+			{
+				BattleTabs.BoardView board = new BattleTabs.BoardView(view, view.board(team), view.team(team), null, false, c -> { });
+				board.setSize(width, BattleTabs.BoardView.heightFor(view, width));
+				board.printAll(new BufferedImage(width, width + 20, BufferedImage.TYPE_INT_RGB).createGraphics());
+			}
+		}
+	}
+
+	@Test
+	public void timeLeftIsShortEnoughForASquare()
+	{
+		BattleData.Blocked b = GSON.fromJson("{\"until\":\"2026-12-30T08:00:00Z\"}", BattleData.Blocked.class);
+		assertEquals("12h", b.left(NOW));
+		assertEquals("12h", b.left(NOW.plusSeconds(1800)));
+		assertEquals("45m", b.left(Instant.parse("2026-12-30T07:15:00Z")));
+		assertEquals("1m", b.left(Instant.parse("2026-12-30T09:00:00Z")));
 	}
 
 	private static ClanData.Event event(String id, String status, String team)
