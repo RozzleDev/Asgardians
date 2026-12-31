@@ -22,6 +22,10 @@ final class BattleArt
 	static final BufferedImage ENEMY_SHIP = load("enemy_ship");
 	static final BufferedImage OUR_SHIP = load("our_ship");
 	static final BufferedImage WRECK = load("wreck");
+	static final BufferedImage BARREL = load("barrel");
+	static final BufferedImage KIT = load("kit");
+	static final BufferedImage SPYGLASS = load("spy");
+	static final BufferedImage CHEST = load("chest");
 
 	/** Pixels to a square, the same chunky size as the game's item icons (as on the website). */
 	static final int PX = 16;
@@ -37,6 +41,74 @@ final class BattleArt
 	private static BufferedImage load(String name)
 	{
 		return ImageUtil.loadImageResource(BattleArt.class, "battleships/" + name + ".png");
+	}
+
+	/** What a shot found or a team hid: "barrel" or "kit"; null for anything else. */
+	static BufferedImage found(String kind)
+	{
+		return "barrel".equals(kind) ? BARREL : "kit".equals(kind) ? KIT : null;
+	}
+
+	/** The picture that goes with something the extras did, or null for the fog. */
+	static BufferedImage of(BattleData.Extra extra)
+	{
+		switch (extra.getKind())
+		{
+			case "barrel":
+			case "blocked":
+			case "held":
+				return BARREL;
+			case "kit":
+			case "repair":
+				return KIT;
+			case "glass":
+				// A Spyglass from a pet has no tile.
+				return extra.getTile() != null ? CHEST : SPYGLASS;
+			case "spy":
+				return SPYGLASS;
+			default:
+				return null;
+		}
+	}
+
+	/** The fog bank over a board whose squares are {@code size} wide: a soft cloud, and a dashed line around its squares. */
+	static void fog(Graphics2D graphics, List<BattleData.Cell> cells, int columns, int rows, int size)
+	{
+		if (cells == null || cells.isEmpty())
+		{
+			return;
+		}
+		// Drawn small and stretched, which blurs it.
+		int s = 6;
+		BufferedImage cloud = new BufferedImage(columns * s, rows * s, BufferedImage.TYPE_INT_ARGB);
+		java.util.Random speckle = new java.util.Random(cells.get(0).hashCode());
+		for (BattleData.Cell c : cells)
+		{
+			for (int i = 0; i < s * s; i++)
+			{
+				cloud.setRGB(c.getCol() * s + i % s, c.getRow() * s + i / s, (120 + speckle.nextInt(75)) << 24 | 0xE3ECF0);
+			}
+		}
+		Graphics2D g = (Graphics2D) graphics.create();
+		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+		g.drawImage(cloud, 0, 0, columns * size, rows * size, null);
+		g.setColor(new Color(255, 255, 255, 220));
+		g.setStroke(new java.awt.BasicStroke(1, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER, 10, new float[]{4, 3}, 0));
+		for (BattleData.Cell c : cells)
+		{
+			int x = c.getCol() * size;
+			int y = c.getRow() * size;
+			for (int[] side : SIDES)
+			{
+				if (!cells.contains(new BattleData.Cell(c.getRow() + side[0], c.getCol() + side[1])))
+				{
+					int left = side[1] > 0 ? x + size : x;
+					int top = side[0] > 0 ? y + size : y;
+					g.drawLine(left, top, side[1] != 0 ? left : x + size, side[0] != 0 ? top : y + size);
+				}
+			}
+		}
+		g.dispose();
 	}
 
 	/** A ship moved to the top left corner. */

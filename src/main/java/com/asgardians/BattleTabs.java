@@ -72,12 +72,20 @@ final class BattleTabs
 
 		void fire(ClanData.Event event, long shotId, BattleData.Cell square);
 
+		/** Uses a Spyglass or a repair kit on a square: SPYGLASS or REPAIR. */
+		default void use(ClanData.Event event, String what, BattleData.Cell square)
+		{
+		}
+
 		/** Opens both boards in a window of their own. */
 		default void popOut()
 		{
 		}
 	}
 
+	/** The website's names for them. */
+	static final String SPYGLASS = "spyglass";
+	static final String REPAIR = "repair";
 	static final String ENEMY = "enemy";
 	static final String OURS = "ours";
 	static final String SHIPS = "ships";
@@ -117,6 +125,11 @@ final class BattleTabs
 		if (!view.toAim().isEmpty() && view.isLive())
 		{
 			addCard(column, aimCard(view, ui, in, actions));
+		}
+		Card extras = extrasCard(view, in);
+		if (extras != null)
+		{
+			addCard(column, extras);
 		}
 
 		boolean member = view.getMe() != null;
@@ -216,15 +229,68 @@ final class BattleTabs
 		return card;
 	}
 
+	/** When the fog moves, what the team has to use and which squares are closed to it; null when none of that is in play. */
+	static Card extrasCard(BattleData.View view, Input in)
+	{
+		if (!view.isLive())
+		{
+			return null;
+		}
+		List<String[]> rows = new ArrayList<>();
+		if (view.getFog() != null)
+		{
+			Instant moves = ClanData.parse(view.getFog().getMovesAt());
+			rows.add(new String[]{"Fog moves in", moves != null && moves.isAfter(in.getNow()) ? ClanView.countdown(in.getNow(), moves) : "a moment"});
+		}
+		BattleData.Me me = view.getMe();
+		BattleData.Rules rules = view.getRules();
+		if (me != null && rules != null)
+		{
+			if (rules.isGlass())
+			{
+				rows.add(new String[]{"Spyglasses", me.getSpyglasses() + " (" + me.getSpyglassesEarned() + " of " + rules.getGlassMax() + " earned)"});
+			}
+			if (rules.isKit())
+			{
+				rows.add(new String[]{"Repair kits", String.valueOf(me.getRepairKits())});
+			}
+			for (BattleData.Board b : ClanView.orEmpty(view.getBoards()))
+			{
+				if (b.getTeamId() != me.getTeamId() && !ClanView.orEmpty(b.getBlocked()).isEmpty())
+				{
+					rows.add(new String[]{"Blocked squares", b.getBlocked().stream().map(x -> new BattleData.Cell(x.getRow(), x.getCol()).square())
+						.collect(java.util.stream.Collectors.joining(", "))});
+				}
+			}
+		}
+		if (rows.isEmpty())
+		{
+			return null;
+		}
+		Card card = new Card(null);
+		for (String[] row : rows)
+		{
+			JPanel line = new JPanel(new BorderLayout(6, 0));
+			line.setOpaque(false);
+			line.add(PanelParts.plain(row[0], QUIET), BorderLayout.WEST);
+			javax.swing.JLabel value = PanelParts.plain(row[1], TEXT);
+			value.setHorizontalAlignment(javax.swing.SwingConstants.RIGHT);
+			line.add(value, BorderLayout.CENTER);
+			card.addWide(line);
+		}
+		return card;
+	}
+
 	private static void placing(JPanel column, BattleData.View view, List<BattleData.Team> teams, Input in)
 	{
 		Card card = new Card("Fleets");
 		for (BattleData.Team team : teams)
 		{
 			card.add(PanelParts.status(team.isFleetLocked() ? GOOD : TODO, team.getName() + (team.isFleetLocked() ? ": locked in" : ": placing ships")));
-			if (team.getCaptain() != null)
+			List<String> captains = team.getCaptains() != null ? team.getCaptains() : team.getCaptain() != null ? List.of(team.getCaptain()) : List.of();
+			if (!captains.isEmpty())
 			{
-				card.add(small("Captain: " + team.getCaptain() + (team.getDeputy() != null ? ", deputy: " + team.getDeputy() : ""), QUIET));
+				card.add(small((captains.size() == 1 ? "Captain: " : "Captains: ") + String.join(", ", captains), QUIET));
 			}
 			card.add(Box.createVerticalStrut(3));
 		}
@@ -282,9 +348,12 @@ final class BattleTabs
 			return card;
 		}
 		BattleData.Cell square = ui.getSquare();
-		boolean open = square != null && enemyShot(view, square) == null;
+		BattleData.Board enemy = view.board(view.ordered().get(1).getId());
+		boolean hit = square != null && enemy != null && enemy.shot(square) != null;
+		boolean open = square != null && !hit && (enemy == null || enemy.blocked(square) == null);
 		card.add(small(item + ": " + (square == null ? "pick a square on the enemy board." : open ? "aimed at " + square.square() + "."
-			: square.square() + " has been hit already. Pick another."), TEXT));
+			+ (view.foggy(square) ? " It's in the fog, so the shot can drift." : "")
+			: square.square() + (hit ? " has been hit already." : " is blocked.") + " Pick another."), TEXT));
 		card.gap();
 		JPanel row = new JPanel(new java.awt.GridLayout(1, 0, 6, 0));
 		row.setOpaque(false);
@@ -295,18 +364,6 @@ final class BattleTabs
 		row.add(PanelParts.button("Cancel", () -> actions.aim(null)));
 		card.addWide(row);
 		return card;
-	}
-
-	private static BattleData.Shot enemyShot(BattleData.View view, BattleData.Cell square)
-	{
-		for (BattleData.Board b : ClanView.orEmpty(view.getBoards()))
-		{
-			if (view.getMe() != null && b.getTeamId() != view.getMe().getTeamId())
-			{
-				return b.shot(square);
-			}
-		}
-		return null;
 	}
 
 	private static void boardPage(JPanel column, BattleData.View view, BattleData.Team owner, Ui ui, Actions actions, boolean aiming, Input in)
@@ -328,14 +385,36 @@ final class BattleTabs
 		column.add(Box.createVerticalStrut(4));
 		if (ui.getSquare() == null)
 		{
-			addLeft(column, small("Click a square to see its tile.", QUIET));
+			addLeft(column, small(view.getMe() == null || aiming ? "Click a square to see its tile." : hint(view, board), QUIET));
 			return;
 		}
-		addLeft(column, squareCard(board, ui.getSquare(), in));
+		addLeft(column, squareCard(board, ui.getSquare(), in, aiming ? null : actions));
 	}
 
-	static Card squareCard(BattleData.Board board, BattleData.Cell square, Input in)
+	/** What clicking a square on this board is good for. */
+	static String hint(BattleData.View view, BattleData.Board board)
 	{
+		BattleData.Me me = view.getMe();
+		boolean ours = me != null && me.getTeamId() == board.getTeamId();
+		return me != null && !ours && me.isCanSpy() ? "Click a square to see its tile, or to use a Spyglass on it."
+			: ours && me.isCanRepair() ? "Click a hit square with a green edge to repair it." : "Click a square to see its tile.";
+	}
+
+	static boolean repairable(BattleData.View view, BattleData.Board board, BattleData.Cell square)
+	{
+		BattleData.Shot shot = board.shot(square);
+		BattleData.Ship ship = board.ship(square);
+		return view.getMe() != null && view.getMe().isCanRepair() && view.getMe().getTeamId() == board.getTeamId()
+			&& shot != null && shot.isHit() && !shot.isSunk() && (ship == null || !ship.isSunk());
+	}
+
+	/** {@code actions} null leaves out the buttons. */
+	static Card squareCard(BattleData.Board board, BattleData.Cell square, Input in, Actions actions)
+	{
+		BattleData.View view = in.getView();
+		BattleData.Blocked blocked = board.blocked(square);
+		BattleData.Checked checked = board.checked(square);
+		BattleData.Hidden hidden = board.hidden(square);
 		BattleData.Tile tile = board.tile(square);
 		BattleData.Shot shot = board.shot(square);
 		BattleData.Ship ship = board.ship(square);
@@ -348,15 +427,46 @@ final class BattleTabs
 		card.gap();
 		if (shot != null)
 		{
-			String what = !shot.isHit() ? "Miss" : ship != null && ship.isSunk() ? "Sunk: " + ship.getName()
+			String what = !shot.isHit() ? "barrel".equals(shot.getFound()) ? "Miss, and a naphtha barrel" : "kit".equals(shot.getFound()) ? "Miss, and a repair kit" : "Miss" : ship != null && ship.isSunk() ? "Sunk: " + ship.getName()
 				: "Hit" + (shot.getShip() != null ? ": " + shot.getShip() : "");
 			card.add(PanelParts.status(shot.isHit() ? BAD : new Color(0x6F, 0xB8, 0xE8), what));
 			card.add(small((shot.getRsn() != null ? shot.getRsn() : "Staff") + (shot.getItem() != null ? " with " + shot.getItem() : "")
 				+ ", " + ClanView.ago(shot.time(), in.getNow()), QUIET));
+			if (shot.getAim() != null)
+			{
+				card.add(small("Aimed at " + shot.getAim().square() + ", it drifted in the fog.", TEXT));
+			}
 		}
 		else if (ship != null)
 		{
 			card.add(small(ship.getName() + " is here, still untouched on this square.", TEXT));
+		}
+		else if (hidden != null)
+		{
+			card.add(small("We hid a " + ("kit".equals(hidden.getKind()) ? "repair kit" : "naphtha barrel") + " here.", TEXT));
+		}
+		if (shot == null && blocked != null)
+		{
+			boolean ours = view.getMe() != null && view.getMe().getTeamId() == board.getTeamId();
+			boolean hold = view.getRules() != null && "hold".equals(view.getRules().getBlockedDrop());
+			card.add(PanelParts.status(BAD, "Blocked for " + blocked.left(in.getNow())));
+			card.add(small(ours ? "They hit our naphtha barrel." : hold ? "A drop now is held, and fires when it opens." : "A drop now doesn't count and has to be done again.", TEXT));
+		}
+		else if (shot == null && view.foggy(square) && view.isLive())
+		{
+			card.add(small("In the fog: a shot here lands on a random square inside it.", TEXT));
+		}
+		BattleData.Shot strayed = shot != null ? null : ClanView.orEmpty(board.getShots()).stream()
+			.filter(s -> s.isStillOpen() && square.equals(s.getAim())).reduce((a, b) -> b).orElse(null);
+		if (strayed != null)
+		{
+			card.add(small("Still open. " + (strayed.getRsn() != null ? strayed.getRsn() : "Someone") + " got this, but the shot drifted to "
+				+ new BattleData.Cell(strayed.getRow(), strayed.getCol()).square() + ". Get another one to fire here.", HIGHLIGHT));
+		}
+		if (shot == null && checked != null)
+		{
+			card.add(PanelParts.status(Boolean.TRUE.equals(checked.getShip()) ? GOOD : QUIET,
+				checked.getShip() == null ? "The enemy checked this square" : checked.getShip() ? "There's a ship here" : "No ship here"));
 		}
 		if (tile != null && tile.getDescription() != null)
 		{
@@ -365,6 +475,14 @@ final class BattleTabs
 		if (tile != null && shot == null && ClanView.orEmpty(tile.getItems()).size() > 1)
 		{
 			card.add(small("Any of: " + String.join(", ", tile.getItems()), QUIET));
+		}
+		boolean spy = view.getMe() != null && view.getMe().isCanSpy() && view.getMe().getTeamId() != board.getTeamId() && shot == null && checked == null;
+		boolean repair = repairable(view, board, square);
+		if (actions != null && (spy || repair))
+		{
+			card.gap();
+			card.addWide(in.getFiring() != null ? small("Asking the website…", QUIET)
+				: PanelParts.button((spy ? "Use a Spyglass on " : "Repair ") + square.square(), true, () -> actions.use(in.getEvent(), spy ? SPYGLASS : REPAIR, square)));
 		}
 		return card;
 	}
@@ -406,18 +524,32 @@ final class BattleTabs
 		addCard(column, card);
 	}
 
+	/** Shots, and what the extras did. A shot that found a barrel or kit is told as that find. */
 	private static void log(JPanel column, BattleData.View view, Input in)
 	{
 		List<Object[]> shots = new ArrayList<>();
+		Map<Long, BattleData.Extra> finds = new HashMap<>();
+		for (BattleData.Extra x : ClanView.orEmpty(view.getExtras()))
+		{
+			if (x.getShotId() != null && BattleArt.found(x.getKind()) != null)
+			{
+				finds.put(x.getShotId(), x);
+			}
+			shots.add(new Object[]{x, null});
+		}
 		for (BattleData.Board b : ClanView.orEmpty(view.getBoards()))
 		{
 			BattleData.Team by = view.getTeams().stream().filter(t -> t.getId() != b.getTeamId()).findFirst().orElse(null);
 			for (BattleData.Shot s : ClanView.orEmpty(b.getShots()))
 			{
-				shots.add(new Object[]{s, by});
+				if (!finds.containsKey(s.getId()))
+				{
+					shots.add(new Object[]{s, by});
+				}
 			}
 		}
-		shots.sort((a, b) -> Long.compare(((BattleData.Shot) b[0]).getId(), ((BattleData.Shot) a[0]).getId()));
+		shots.sort(java.util.Comparator.comparing((Object[] row) -> row[0] instanceof BattleData.Shot ? ((BattleData.Shot) row[0]).time()
+			: ((BattleData.Extra) row[0]).time(), java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())).reversed());
 		if (shots.isEmpty())
 		{
 			addCard(column, small("No shots yet. Any drop on the board fires one.", QUIET));
@@ -425,6 +557,18 @@ final class BattleTabs
 		}
 		for (Object[] row : shots.subList(0, Math.min(LOG_ROWS, shots.size())))
 		{
+			if (row[0] instanceof BattleData.Extra)
+			{
+				BattleData.Extra x = (BattleData.Extra) row[0];
+				Card card = new Card(null);
+				card.setBorder(new javax.swing.border.EmptyBorder(4, 6, 4, 6));
+				card.add(PanelParts.status("barrel".equals(x.getKind()) || "blocked".equals(x.getKind()) || "held".equals(x.getKind()) ? BAD : "fog".equals(x.getKind()) ? QUIET : GOOD,
+					x.getTitle() + " " + ClanView.ago(x.time(), in.getNow())));
+				card.add(small(x.getText(), QUIET));
+				column.add(Box.createVerticalStrut(4));
+				addLeft(column, card);
+				continue;
+			}
 			BattleData.Shot s = (BattleData.Shot) row[0];
 			String at = new BattleData.Cell(s.getRow(), s.getCol()).square();
 			Card card = new Card(null);
@@ -595,7 +739,8 @@ final class BattleTabs
 		{
 			BattleData.Cell cell = at(e);
 			BattleData.Tile tile = cell != null ? board.tile(cell) : null;
-			return cell == null ? null : cell.square() + (tile != null ? ": " + tile.getName() : "");
+			return cell == null ? null : cell.square() + (tile != null ? ": " + tile.getName() : "")
+				+ (board.blocked(cell) != null ? " (blocked)" : view.foggy(cell) ? " (in the fog)" : "");
 		}
 
 		@Override
@@ -646,6 +791,10 @@ final class BattleTabs
 					square(g, new BattleData.Cell(r, c), c * size, r * size, size);
 				}
 			}
+			if (view.getFog() != null)
+			{
+				BattleArt.fog(g, view.getFog().getCells(), view.getColumns(), view.getRows(), size);
+			}
 			g.setColor(colour);
 			g.drawRect(0, 0, w, h);
 			g.dispose();
@@ -662,6 +811,34 @@ final class BattleTabs
 			BattleData.Ship ship = board.ship(cell);
 			boolean down = shot != null && shot.isHit() && (shot.isSunk() || (ship != null && ship.isSunk()));
 			BufferedImage item = pictures.get(cell);
+			BattleData.Blocked blocked = shot == null ? board.blocked(cell) : null;
+			if (blocked != null)
+			{
+				// Plain grey with the time left filling it, so it can't be taken for a miss.
+				Graphics2D closed = (Graphics2D) g.create();
+				closed.setColor(new Color(0x3B, 0x40, 0x45));
+				closed.fillRect(x + 1, y + 1, size - 1, size - 1);
+				if (item != null)
+				{
+					closed.setComposite(AlphaComposite.SrcOver.derive(0.1f));
+					fit(closed, item, x + 2, y + 2, size - 4);
+					closed.setComposite(AlphaComposite.SrcOver);
+				}
+				String left = blocked.left(Instant.now());
+				// The game's font is sharp only at whole multiples of 16.
+				closed.setFont(FontManager.getRunescapeBoldFont().deriveFont(size >= NAMED_FROM ? 48f : size >= 50 ? 32f : 16f));
+				PanelParts.shadowed(closed, left, x + size / 2, y + (size + closed.getFontMetrics().getAscent()) / 2 - 1, Color.WHITE);
+				closed.dispose();
+				edge(g, cell, x, y, size, null);
+				return;
+			}
+			BattleData.Hidden hidden = shot == null ? board.hidden(cell) : null;
+			BattleData.Checked checked = shot == null ? board.checked(cell) : null;
+			if (checked != null)
+			{
+				g.setColor(Boolean.TRUE.equals(checked.getShip()) ? new Color(0x63, 0xC2, 0x83, 90) : new Color(0x7F, 0xB7, 0xC9, 60));
+				g.fillRect(x + 1, y + 1, size - 1, size - 1);
+			}
 			BattleData.Tile tile = size >= NAMED_FROM ? board.tile(cell) : null;
 			int name = tile != null ? 14 : 0;
 			if (tile != null)
@@ -670,13 +847,22 @@ final class BattleTabs
 				PanelParts.shadowed(g, PanelParts.cutTo(g.getFontMetrics(), tile.getName(), size - 6), x + size / 2, y + size - 4, shot != null ? QUIET : TEXT);
 			}
 			// A square this small has room for the item or the mark, so a hit one shows just the mark.
-			if (item != null && shot == null)
+			if (hidden != null)
+			{
+				fit(g, BattleArt.found(hidden.getKind()), x + 2 + name / 2, y + 2, size - 4 - name);
+			}
+			else if (item != null && shot == null)
 			{
 				fit(g, item, x + 2 + name / 2, y + 2, size - 4 - name);
 			}
+			if (checked != null)
+			{
+				fit(g, BattleArt.SPYGLASS, x + size / 2, y + size / 2, size / 2 - 1);
+			}
 			if (shot != null)
 			{
-				BufferedImage mark = down ? BattleArt.SUNK : shot.isHit() ? BattleArt.HIT : BattleArt.MISS;
+				BufferedImage found = BattleArt.found(shot.getFound());
+				BufferedImage mark = down ? BattleArt.SUNK : shot.isHit() ? BattleArt.HIT : found != null ? found : BattleArt.MISS;
 				fit(g, mark, x + 1 + name / 2, y + 1, size - 2 - name);
 			}
 			if (aiming && shot != null)
@@ -687,7 +873,12 @@ final class BattleTabs
 				dim.fillRect(x, y, size, size);
 				dim.dispose();
 			}
-			Color edge = cell.equals(selected) ? Color.WHITE : cell.equals(hover) ? HIGHLIGHT : shot != null && shot.getId() == last ? GOLD : null;
+			edge(g, cell, x, y, size, shot != null && shot.getId() == last ? GOLD : repairable(view, board, cell) ? GOOD : null);
+		}
+
+		private void edge(Graphics2D g, BattleData.Cell cell, int x, int y, int size, Color otherwise)
+		{
+			Color edge = cell.equals(selected) ? Color.WHITE : cell.equals(hover) ? HIGHLIGHT : otherwise;
 			if (edge != null)
 			{
 				g.setColor(edge);

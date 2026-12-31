@@ -66,7 +66,19 @@ class BattleOverlay extends Overlay
 
 	static long duration(BattleMessages.Kind kind)
 	{
-		return kind == BattleMessages.Kind.SUNK ? 7500 : kind == BattleMessages.Kind.HIT ? 5000 : 4000;
+		return kind == BattleMessages.Kind.SUNK ? 7500 : kind == BattleMessages.Kind.HIT || kind == BattleMessages.Kind.NEWS ? 5000 : 4000;
+	}
+
+	/** The first to go when there are too many. */
+	private static boolean minor(BattleMessages.Popup popup)
+	{
+		return popup.getKind() == BattleMessages.Kind.MISS || popup.getKind() == BattleMessages.Kind.FOG;
+	}
+
+	/** When the words appear. Only a shot has a cannonball to wait for. */
+	private static long lands(BattleMessages.Popup popup)
+	{
+		return popup.getKind() == BattleMessages.Kind.FOG || popup.getKind() == BattleMessages.Kind.NEWS ? 200 : LANDS;
 	}
 
 	synchronized void add(BattleMessages.Popup popup)
@@ -74,7 +86,7 @@ class BattleOverlay extends Overlay
 		waiting.addLast(popup);
 		while (waiting.size() > MAX_WAITING)
 		{
-			BattleMessages.Popup drop = waiting.stream().filter(p -> p.getKind() == BattleMessages.Kind.MISS).findFirst().orElse(waiting.peekFirst());
+			BattleMessages.Popup drop = waiting.stream().filter(BattleOverlay::minor).findFirst().orElse(waiting.peekFirst());
 			waiting.remove(drop);
 		}
 	}
@@ -152,13 +164,12 @@ class BattleOverlay extends Overlay
 		scene.dispose();
 
 		// The words wait for the cannonball, so they don't give the shot away.
-		if (t >= LANDS)
+		long lands = lands(popup);
+		if (t >= lands)
 		{
-			g.setComposite(AlphaComposite.SrcOver.derive((float) ease((t - LANDS) / 250.0)));
-			Color colour = popup.getKind() == BattleMessages.Kind.HIT ? new Color(0xFF, 0x9A, 0x3D)
-				: popup.getKind() == BattleMessages.Kind.MISS ? new Color(0x9F, 0xD3, 0xDC) : new Color(0xFF, 0x64, 0x56);
+			g.setComposite(AlphaComposite.SrcOver.derive((float) ease((t - lands) / 250.0)));
 			int y = (height - text) / 2 + titles.getAscent();
-			centred(g, titleFont, popup.getTitle(), wordsX, wordsWidth, y, colour);
+			centred(g, titleFont, popup.getTitle(), wordsX, wordsWidth, y, popup.getColour());
 			y += titles.getDescent() + words.getAscent();
 			for (String line : lines)
 			{
@@ -222,6 +233,24 @@ class BattleOverlay extends Overlay
 		ripples(g, 132, new Color(0x87, 0x94, 0xBB));
 		g.setComposite(AlphaComposite.SrcOver);
 
+		if (popup.getKind() == BattleMessages.Kind.FOG)
+		{
+			g.setColor(new Color(0xE3, 0xEC, 0xF0, 90));
+			for (int i = 0; i < 9; i++)
+			{
+				g.fill(new Ellipse2D.Double(100 + i * 37 % 170 + t / 90.0, 30 + i * 53 % 70, 96, 38));
+			}
+			g.dispose();
+			return;
+		}
+		if (popup.getKind() == BattleMessages.Kind.NEWS)
+		{
+			// It bobs up out of the sea and stays there.
+			picture(g, popup.getPicture(), 212 - 40.0 * popup.getPicture().getWidth() / popup.getPicture().getHeight(),
+				30 + 110 * (1 - ease(t / 500.0)) + 3 * Math.sin(t / 400.0), 80);
+			g.dispose();
+			return;
+		}
 		boolean landed = t >= LANDS;
 		if (popup.getKind() == BattleMessages.Kind.MISS)
 		{

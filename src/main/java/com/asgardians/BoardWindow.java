@@ -204,6 +204,11 @@ final class BoardWindow
 		{
 			addCard(side, BattleTabs.aimCard(view, ui, in, actions));
 		}
+		JComponent extras = BattleTabs.extrasCard(view, in);
+		if (extras != null)
+		{
+			addCard(side, extras);
+		}
 
 		JPanel boards = new JPanel(new java.awt.GridLayout(1, 0, GAP, 0));
 		boards.setOpaque(false);
@@ -244,7 +249,7 @@ final class BoardWindow
 		}
 		if (looked != null)
 		{
-			addCard(side, BattleTabs.squareCard(looked, aiming ? ui.getSquare() : square, in));
+			addCard(side, BattleTabs.squareCard(looked, aiming ? ui.getSquare() : square, in, aiming ? null : actions));
 		}
 		else if (!aiming && !view.isPlacing())
 		{

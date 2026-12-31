@@ -268,7 +268,7 @@ public interface AsgardiansConfig extends Config
 	@ConfigItem(
 		keyName = "battlePopups",
 		name = "Battleships popups",
-		description = "Act out each shot on screen while your team is in a Battleships event: hits, misses and sunk ships, both ways. Only players in the event see them. The ding and fireworks settings below also cover your team's hits.",
+		description = "Act out each shot on screen while your team is in a Battleships event: hits, misses and sunk ships, both ways, and any fog, barrels, repair kits and Spyglasses. Only players in the event see them. The ding and fireworks settings below also cover your team's hits.",
 		section = eventsSection,
 		position = 1
 	)

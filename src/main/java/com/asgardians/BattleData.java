@@ -48,7 +48,8 @@ final class BattleData
 		private String name;
 		private String colour;
 		private String captain;
-		private String deputy;
+		/** Every captain. A website from before the extras only sends the first. */
+		private List<String> captains;
 		private boolean fleetLocked;
 		/** What this team has fired, hit and sunk; null when the event keeps it from this member. */
 		private Integer shots;
@@ -82,11 +83,94 @@ final class BattleData
 		private Integer itemId;
 		private String tile;
 		private String at;
+		/** Where it was aimed, when the fog carried it off, and the tile it finished instead. */
+		private Cell aim;
+		private String landedTile;
+		private boolean stillOpen;
+		/** barrel, kit or null. */
+		private String found;
 
 		Instant time()
 		{
 			return ClanData.parse(at);
 		}
+	}
+
+	/** A square a barrel closed, until a time. */
+	@Data
+	static class Blocked
+	{
+		private int row;
+		private int col;
+		private String until;
+
+		/** "12h", or "45m" in the last hour, short enough to fill a square. */
+		String left(Instant now)
+		{
+			Instant end = ClanData.parse(until);
+			long minutes = end == null ? 1 : Math.max(1, (java.time.Duration.between(now, end).getSeconds() + 59) / 60);
+			return minutes < 60 ? minutes + "m" : (minutes + 59) / 60 + "h";
+		}
+	}
+
+	/** A barrel or repair kit in the member's own waters. */
+	@Data
+	static class Hidden
+	{
+		private String kind;
+		private int row;
+		private int col;
+	}
+
+	/** Looked at with a Spyglass. {@code ship} is null when this side is only told that it was. */
+	@Data
+	static class Checked
+	{
+		private int row;
+		private int col;
+		private Boolean ship;
+	}
+
+	@Data
+	static class Fog
+	{
+		private List<Cell> cells;
+		private String movesAt;
+	}
+
+	/** Something the extras did. The website words it, already cut down to what this member may know. */
+	@Data
+	static class Extra
+	{
+		private long id;
+		/** fog, barrel, blocked, held, kit, repair, glass or spy. */
+		private String kind;
+		private Integer teamId;
+		private String square;
+		private String tile;
+		private List<Cell> cells;
+		private String until;
+		private String rsn;
+		private Boolean found;
+		private Long shotId;
+		private String at;
+		private String title;
+		private String text;
+
+		Instant time()
+		{
+			return ClanData.parse(at);
+		}
+	}
+
+	/** The extra rules this page mentions. All off on a website from before them. */
+	@Data
+	static class Rules
+	{
+		private boolean kit;
+		private boolean glass;
+		private int glassMax;
+		private String blockedDrop;
 	}
 
 	@Data
@@ -107,6 +191,25 @@ final class BattleData
 		private List<Tile> tiles;
 		private List<Shot> shots;
 		private List<Ship> ships;
+		/** Squares the other team can't fire at for now. */
+		private List<Blocked> blocked;
+		private List<Hidden> hidden;
+		private List<Checked> checked;
+
+		Blocked blocked(Cell cell)
+		{
+			return ClanView.orEmpty(blocked).stream().filter(b -> b.getRow() == cell.getRow() && b.getCol() == cell.getCol()).findFirst().orElse(null);
+		}
+
+		Hidden hidden(Cell cell)
+		{
+			return ClanView.orEmpty(hidden).stream().filter(b -> b.getRow() == cell.getRow() && b.getCol() == cell.getCol()).findFirst().orElse(null);
+		}
+
+		Checked checked(Cell cell)
+		{
+			return ClanView.orEmpty(checked).stream().filter(b -> b.getRow() == cell.getRow() && b.getCol() == cell.getCol()).findFirst().orElse(null);
+		}
 
 		Tile tile(Cell cell)
 		{
@@ -164,6 +267,11 @@ final class BattleData
 		/** They may place this team's ships (on the website). */
 		private boolean canPlace;
 		private List<Waiting> waiting;
+		private int spyglasses;
+		private int spyglassesEarned;
+		private boolean canSpy;
+		private int repairKits;
+		private boolean canRepair;
 	}
 
 	@Data
@@ -193,6 +301,14 @@ final class BattleData
 		private List<Board> boards;
 		private Me me;
 		private Result result;
+		private Rules rules;
+		private Fog fog;
+		private List<Extra> extras;
+
+		boolean foggy(Cell cell)
+		{
+			return fog != null && ClanView.orEmpty(fog.getCells()).contains(cell);
+		}
 
 		boolean isLive()
 		{
@@ -288,9 +404,13 @@ final class BattleData
 		private String item;
 		private Integer itemId;
 		private String tile;
+		private String at;
+		private String aimSquare;
+		private String landedTile;
+		private boolean stillOpen;
 	}
 
-	/** GET /plugin/events/{id}/battleships/shots?after=: shots newer than the cursor, oldest first. */
+	/** GET /plugin/events/{id}/battleships/shots?after=&extrasAfter=: what's newer than the cursors, oldest first. */
 	@Data
 	static class Feed
 	{
@@ -298,5 +418,13 @@ final class BattleData
 		private String status;
 		private Integer winnerTeamId;
 		private List<FeedShot> shots;
+		/** Null from a website without the extras. */
+		private Long extrasCursor;
+		private List<Extra> extras;
+
+		boolean isEmpty()
+		{
+			return ClanView.orEmpty(shots).isEmpty() && ClanView.orEmpty(extras).isEmpty();
+		}
 	}
 }
